@@ -117,7 +117,6 @@
     render();
     setInterval(render, 1000);
     setInterval(sync, 30000);
-    if (labelEl && mode === 'closing') labelEl.textContent = 'Bidding closes in';
   });
 
   // ---------------------------------------------------------------- admin server clock
@@ -132,6 +131,7 @@
   var bidForm = $('#bid-form');
   if (bidForm) {
     var gpsRequired = bidForm.getAttribute('data-gps-required') === '1';
+    var noun = bidForm.getAttribute('data-noun') || 'bid';
     var eligible = bidForm.getAttribute('data-eligible') === '1';
     var submitBtn = $('#bid-submit', bidForm);
     var terms = $('#accept-terms', bidForm);
@@ -160,10 +160,10 @@
           f.lat.value = pos.coords.latitude.toFixed(7);
           f.lng.value = pos.coords.longitude.toFixed(7);
           f.acc.value = pos.coords.accuracy ? pos.coords.accuracy.toFixed(2) : '';
-          setGps('granted', '✔ Location captured (accuracy ±' + Math.round(pos.coords.accuracy || 0) + ' m). It will be recorded with your bid.', true);
+          setGps('granted', '✔ Location captured (accuracy ±' + Math.round(pos.coords.accuracy || 0) + ' m). It will be recorded with your ' + noun + '.', true);
         }, function (err) {
           f.lat.value = f.lng.value = f.acc.value = '';
-          if (err.code === 1) setGps('denied', '✖ Location permission not granted.' + (gpsRequired ? ' This event requires location to bid.' : ' Your bid will record: "Location permission not granted."'), false);
+          if (err.code === 1) setGps('denied', '✖ Location permission not granted.' + (gpsRequired ? ' Location is required to submit your ' + noun + '.' : ' Your ' + noun + ' will record: "Location permission not granted."'), false);
           else setGps('unavailable', '✖ Location could not be determined (' + (err.message || 'unavailable') + ').', false);
         }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
       });
@@ -172,7 +172,7 @@
     if (decline) {
       decline.addEventListener('click', function () {
         f.lat.value = f.lng.value = f.acc.value = '';
-        setGps('denied', gpsRequired ? '✖ Location is required for this bidding event.' : 'You chose not to share location. Your bid will record: "Location permission not granted."', gpsRequired ? false : 'neutral');
+        setGps('denied', gpsRequired ? '✖ Location is required to submit your ' + noun + '.' : 'You chose not to share location. Your ' + noun + ' will record: "Location permission not granted."', gpsRequired ? false : 'neutral');
       });
     }
     if (terms) terms.addEventListener('change', update);
@@ -378,5 +378,19 @@
     var box = document.getElementById(input.getAttribute('data-reason-when-changed'));
     function sync() { if (box) box.style.display = input.value !== orig ? '' : 'none'; }
     input.addEventListener('input', sync); input.addEventListener('change', sync); sync();
+  });
+  // ---------------------------------------------------------------- payment terms (asset sale)
+  $all('[data-pay-terms]').forEach(function (fs) {
+    function sync() {
+      var sel = fs.querySelector('input[name="payment_term"]:checked');
+      var t = sel ? sel.value : 'cash';
+      $all('[data-show-for]', fs).forEach(function (g) {
+        var show = (' ' + g.getAttribute('data-show-for') + ' ').indexOf(' ' + t + ' ') !== -1;
+        g.hidden = !show;
+        $all('input', g).forEach(function (i) { i.required = show && !i.disabled; });
+      });
+    }
+    fs.addEventListener('change', sync);
+    sync();
   });
 })();

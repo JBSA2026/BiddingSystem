@@ -154,6 +154,16 @@ CREATE TABLE IF NOT EXISTS properties (
   contact_info          TEXT NULL,
   terms                 MEDIUMTEXT NULL,
   terms_version         INT UNSIGNED NOT NULL DEFAULT 1,
+  -- Acquired Asset Sale mode: sale method, payment terms, reservation fee
+  sale_method           ENUM('sealed','negotiated','fcfs') NOT NULL DEFAULT 'sealed',
+  payment_terms         VARCHAR(60) NOT NULL DEFAULT 'cash',
+  min_down_pct          DECIMAL(5,2) NULL,
+  max_installment_months INT UNSIGNED NULL,
+  reservation_fee       DECIMAL(15,2) NULL,
+  reservation_days      INT UNSIGNED NOT NULL DEFAULT 7,
+  reserved_user_id      INT UNSIGNED NULL,
+  reserved_bid_id       BIGINT UNSIGNED NULL,
+  reserved_at           DATETIME NULL,
   -- Bid rules
   bid_mode              ENUM('single','multiple') NOT NULL DEFAULT 'multiple',
   higher_only           TINYINT(1) NOT NULL DEFAULT 1,
@@ -275,6 +285,9 @@ CREATE TABLE IF NOT EXISTS bids (
   user_id             INT UNSIGNED NOT NULL,
   bid_type            ENUM('initial','revision','withdrawal') NOT NULL DEFAULT 'initial',
   amount              DECIMAL(15,2) NOT NULL,
+  payment_term        ENUM('cash','installment','bank') NULL,
+  down_payment_pct    DECIMAL(5,2) NULL,
+  installment_months  INT UNSIGNED NULL,
   previous_bid_id     BIGINT UNSIGNED NULL,
   submitted_at        DATETIME(6) NOT NULL,
   ip_address          VARCHAR(45) NULL,
@@ -296,6 +309,21 @@ CREATE TABLE IF NOT EXISTS bids (
   UNIQUE KEY uq_bid_ref (bid_ref),
   KEY idx_bid_prop (property_id, user_id, id),
   KEY idx_bid_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Negotiated sales: offer rejections and counter-offers (append-only)
+CREATE TABLE IF NOT EXISTS offer_decisions (
+  id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  property_id    INT UNSIGNED NOT NULL,
+  bid_id         BIGINT UNSIGNED NOT NULL,
+  user_id        INT UNSIGNED NOT NULL,
+  decision       ENUM('rejected','countered') NOT NULL,
+  counter_amount DECIMAL(15,2) NULL,
+  remarks        VARCHAR(1000) NULL,
+  decided_by     INT UNSIGNED NOT NULL,
+  decided_at     DATETIME NOT NULL,
+  KEY idx_od_bid (bid_id),
+  KEY idx_od_prop (property_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Rankings frozen at the official close of bidding
@@ -511,7 +539,9 @@ INSERT IGNORE INTO settings (skey, svalue) VALUES
  ('session_idle_minutes', '30'),
  ('bid_security_enabled', '0'),
  ('payment_gateway', 'none'),
- ('dup_ip_threshold', '3');
+ ('dup_ip_threshold', '3'),
+ ('site_mode', 'bidding'),
+ ('schema_version', '2');
 
 INSERT IGNORE INTO requirement_types (id, name, description, scope, is_required, sort_order, created_at) VALUES
  (1, 'Government-issued ID', 'Clear copy of a valid government-issued ID (e.g., Passport, Driver''s License, UMID, PhilSys ID). Front and back if applicable.', 'registration', 1, 1, NOW()),

@@ -22,8 +22,9 @@
 <header class="site-header">
   <div class="container header-inner">
     <a class="brand" href="<?= e(url('')) ?>" aria-label="<?= e(setting('company_name', 'Cityland')) ?> Online Property Bidding — home">
-      <span class="logo-chip"><img src="<?= e(asset('img/logo.png')) ?>" alt="" width="46" height="46"></span>
-      <span class="brand-text"><strong><?= e(setting('company_name', 'Cityland')) ?></strong><small>Online Property Bidding</small></span>
+      <span class="brand-plate"><img src="<?= e(asset('img/logo-full.png')) ?>" alt="<?= e(setting('company_name', 'Cityland')) ?>" width="180" height="50"></span>
+      <span class="logo-chip brand-mobile"><img src="<?= e(asset('img/logo.png')) ?>" alt="" width="46" height="46"></span>
+      <span class="brand-text"><strong class="m-only"><?= e(setting('company_name', 'Cityland')) ?></strong><small>Online Property Bidding</small></span>
     </a>
     <nav id="site-nav" class="site-nav" aria-label="Main">
       <a href="<?= e(url('')) ?>" class="<?= $active === 'home' ? 'active' : '' ?>">Properties</a>

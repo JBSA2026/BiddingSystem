@@ -13,8 +13,8 @@ final class Notifier
         $plain = implode("\n", array_map(static fn($p) => is_array($p) ? Mailer::toText($p['html']) : $p, $paragraphs));
         if ($inApp) {
             DB::insert('notifications', [
-                'recipient_type' => 'bidder', 'recipient_id' => (int) $user['id'], 'title' => mb_substr($subject, 0, 190),
-                'body' => mb_substr($plain, 0, 2000), 'link' => $linkPath, 'created_at' => now(),
+                'recipient_type' => 'bidder', 'recipient_id' => (int) $user['id'], 'title' => mb_substr(Terms::text($subject), 0, 190),
+                'body' => mb_substr(Terms::text($plain), 0, 2000), 'link' => $linkPath, 'created_at' => now(),
             ]);
         }
         $html = self::layout($subject, 'Dear ' . $user['full_name'] . ',', $paragraphs, $linkPath ? url($linkPath) : null, $linkLabel ?? 'View details');
@@ -38,8 +38,8 @@ final class Notifier
         $admins = DB::all('SELECT id, name, email FROM admins WHERE is_active = 1 AND role IN (' . DB::in($roles) . ')', $roles);
         foreach ($admins as $a) {
             DB::insert('notifications', [
-                'recipient_type' => 'admin', 'recipient_id' => (int) $a['id'], 'title' => mb_substr($subject, 0, 190),
-                'body' => mb_substr($message, 0, 2000), 'link' => $linkPath, 'created_at' => now(),
+                'recipient_type' => 'admin', 'recipient_id' => (int) $a['id'], 'title' => mb_substr(Terms::text($subject), 0, 190),
+                'body' => mb_substr(Terms::text($message), 0, 2000), 'link' => $linkPath, 'created_at' => now(),
             ]);
         }
         $configured = array_filter(array_map('trim', explode(',', (string) setting('admin_notification_emails', ''))), static fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL));

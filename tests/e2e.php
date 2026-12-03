@@ -1,6 +1,6 @@
 <?php
 /**
- * Automated end-to-end test suite (≈90 checks). Run it through tests/run-e2e.sh, which creates an
+ * Automated end-to-end test suite (≈140 checks, both site modes). Run it through tests/run-e2e.sh, which creates an
  * ISOLATED database (cityland_e2e) and a temporary web server, so your manual test data is untouched.
  */
 declare(strict_types=1);
@@ -349,6 +349,9 @@ $html = $pub->req('?q=Tagaytay&status=upcoming');
 check('Search/filter finds new property', str_contains($html, 'Test Lot'));
 $html = $pub->req('?q=' . urlencode('"><script>alert(1)</script>'));
 check('Reflected XSS in search escaped', !str_contains($html, '<script>alert(1)</script>'));
+
+// Acquired Asset Sale mode
+require __DIR__ . '/e2e-asset.inc.php';
 
 // Brute force
 $X = new Client('x');

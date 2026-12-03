@@ -87,6 +87,30 @@ if (is_post()) {
                 ], 'property.php?ref=' . rawurlencode($p['ref_no']));
                 flash('success', 'Pre-qualification ' . $st . '.');
                 break;
+            case 'decline':
+            case 'counter':
+                Auth::requireAdmin('bidding.control');
+                $counter = $action === 'counter' ? parse_amount(input('counter_amount')) : null;
+                if ($action === 'counter' && $counter === null) {
+                    throw new RuntimeException('Enter a valid counter-offer amount.');
+                }
+                Bidding::decideOffer(input_int('bid_id'), $action === 'counter' ? 'countered' : 'rejected', $counter, mb_substr(input('remarks'), 0, 1000), $admin);
+                flash('success', $action === 'counter' ? 'Counter-offer sent to the buyer.' : 'Offer declined and the buyer notified.');
+                break;
+            case 'select_offer':
+                Auth::requireAdmin('bidding.control');
+                Bidding::selectOffer(input_int('bid_id'), $admin);
+                flash('success', 'Offers are now closed and the selected offer is under review. Mark the buyer Qualified, then recommend the sale for approval.');
+                break;
+            case 'release':
+                Auth::requireAdmin('bidding.control');
+                $reason = input('reason');
+                if (mb_strlen($reason) < 5) {
+                    throw new RuntimeException('Please state the reason for releasing the reservation.');
+                }
+                Bidding::releaseReservation($id, $reason, $admin);
+                flash('success', 'Reservation released. The buyer was notified' . (Bidding::property($id)['status'] === 'open' ? ' and offers are open again.' : '.'));
+                break;
             case 'note':
                 Auth::requireAdmin('notes.add');
                 $note = input('note');
@@ -115,6 +139,13 @@ $requests = DB::all("SELECT pb.*, u.full_name, u.bidder_no, u.company_name, u.ve
 $notes = DB::all("SELECT n.*, a.name FROM admin_notes n JOIN admins a ON a.id = n.admin_id WHERE n.entity_type = 'property' AND n.entity_id = ? ORDER BY n.id DESC", [$id]);
 $awards = DB::all('SELECT aw.*, u.full_name, u.bidder_no, r.name AS rec_name, ap.name AS app_name FROM awards aw JOIN users u ON u.id = aw.winning_user_id JOIN admins r ON r.id = aw.recommended_by LEFT JOIN admins ap ON ap.id = aw.approved_by WHERE aw.property_id = ? ORDER BY aw.id DESC', [$id]);
 $chain = Bidding::verifyChain($id);
+$bidInfo = [];
+foreach (DB::all('SELECT id, payment_term, down_payment_pct, installment_months FROM bids WHERE property_id = ?', [$id]) as $bi) {
+    $bidInfo[(int) $bi['id']] = $bi;
+}
+$negotiating = $p['sale_method'] === 'negotiated' && $p['status'] === 'open' && can('bidding.control');
+$reservedUser = $p['reserved_user_id'] ? DB::one('SELECT id, full_name, bidder_no FROM users WHERE id = ?', [$p['reserved_user_id']]) : null;
+$reservationFee = $reservedUser ? Bidding::reservationDue($p, (int) $reservedUser['id']) : null;
 $pendingSched = DB::one("SELECT * FROM approval_requests WHERE property_id = ? AND action_type = 'schedule_change' AND status = 'pending'", [$id]);
 $docsNeedApproval = Settings::bool('require_docs_approved', true);
 $propReqIds = array_map('intval', array_column(DB::all('SELECT requirement_type_id FROM property_requirements WHERE property_id = ?', [$id]), 'requirement_type_id'));
@@ -139,13 +170,13 @@ View::adminHeader($p['ref_no'] . ' — Bids & Evaluation');
 <div class="card">
   <div class="card-header">
     <div><h2 class="mb-0"><?= e($p['name']) ?></h2><span class="muted"><?= e($p['ref_no']) ?> · <?= e($p['type_name']) ?> · <?= e($p['location']) ?></span></div>
-    <div class="btn-row"><?= status_badge($p['status']) ?>
+    <div class="btn-row"><?php if (asset_mode()): ?><span class="badge badge-grey"><?= e(Terms::SALE_METHODS[$p['sale_method']]) ?></span><?php endif; ?><?= Bidding::propertyStatusBadge($p) ?>
       <?php if (can('properties.manage')): ?><a class="btn btn-sm btn-outline" href="<?= e(url('admin/property_edit.php?id=' . $id)) ?>">Edit property</a><?php endif; ?>
       <?php if (can('reports.export')): ?><a class="btn btn-sm btn-outline" href="<?= e(url('admin/reports.php?export=property_bids&property_id=' . $id)) ?>">Export bids (CSV)</a><?php endif; ?>
       <button class="btn btn-sm btn-outline" type="button" data-print>Print</button></div>
   </div>
   <div class="grid grid-4">
-    <div><div class="muted small">Starting price</div><strong><?= e(money($p['starting_price'])) ?></strong><br><small class="muted">Increment <?= e(money($p['min_increment'])) ?></small></div>
+    <div><div class="muted small">Starting price</div><strong><?= e(money($p['starting_price'])) ?></strong><?php if (!asset_mode()): ?><br><small class="muted">Increment <?= e(money($p['min_increment'])) ?></small><?php endif; ?></div>
     <div><div class="muted small">Opening</div><strong><?= e(fmt_dt($p['opening_at'])) ?></strong></div>
     <div><div class="muted small">Closing</div><strong><?= e(fmt_dt($p['closing_at'], 'M j, Y g:i:s A')) ?></strong><?php if ($p['closing_at'] !== $p['original_closing_at']): ?><br><small class="muted">Original: <?= e(fmt_dt($p['original_closing_at'])) ?> · <?= (int) $p['extensions_used'] ?> auto-extension(s)</small><?php endif; ?></div>
     <div><div class="muted small">Highest bid</div><strong><?= $ranking ? e(money($ranking[0]['amount'])) : '—' ?></strong><br><small class="muted"><?= count($ranking) ?> active bidder(s) · <?= count($history) ?> bid record(s)</small></div>
@@ -153,21 +184,50 @@ View::adminHeader($p['ref_no'] . ' — Bids & Evaluation');
   <p class="small mt-2 mb-0">Bid integrity chain: <?= $chain['ok'] ? '<span class="badge badge-green">Verified</span> ' . (int) $chain['checked'] . ' record(s) intact' : '<span class="badge badge-red">Broken</span> at ' . e((string) $chain['broken_at']) . ' — investigate immediately' ?></p>
 </div>
 
+<?php if ($reservedUser && $p['status'] === 'under_evaluation'): ?>
+<div class="card reserved-card">
+  <div class="card-header"><h2>Reserved — first come, first served</h2><?= status_badge('reserved') ?></div>
+  <p>Reserved by <a href="<?= e(url('admin/bidder_view.php?id=' . $reservedUser['id'])) ?>"><strong><?= e($reservedUser['full_name']) ?></strong></a> (<?= e($reservedUser['bidder_no']) ?>) on <?= e(fmt_dt($p['reserved_at'])) ?>.
+    <?php if ($reservationFee): ?>Reservation fee <?= e(money($reservationFee['amount'])) ?> due <?= e(fmt_dt($reservationFee['due'], 'M j, Y')) ?>: <?= $reservationFee['status'] ? status_badge($reservationFee['status']) : '<span class="badge badge-amber">Not yet submitted</span>' ?><?php if (!$reservationFee['status'] && strtotime($reservationFee['due']) < time()): ?> <span class="badge badge-red">Overdue</span><?php endif; ?><?php endif; ?></p>
+  <p class="small muted">Next: review the buyer's documents and payment terms, mark them <strong>Qualified</strong> below, then recommend the sale for approval. If the buyer does not comply (e.g. the reservation fee is not paid on time), release the reservation to reopen offers.</p>
+  <?php if (can('bidding.control')): ?>
+  <form method="post" class="inline-actions" data-confirm="Release this reservation? The buyer will be notified and offers reopen if the offer period has not ended."><?= Csrf::field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="action" value="release">
+    <input class="form-control sm" name="reason" required minlength="5" placeholder="Reason (e.g. reservation fee not paid on time)">
+    <button class="btn btn-sm btn-outline" type="submit">Release reservation &amp; reopen offers</button></form>
+  <?php endif; ?>
+</div>
+<?php endif; ?>
+
 <div class="card">
   <div class="card-header"><h2><?= $snapshot ? 'Final ranking (locked at close)' : 'Live ranking' ?></h2>
     <small class="muted"><?= $snapshot ? 'Locked ' . e(fmt_dt($snapshot[0]['locked_at'], 'M j, Y g:i:s A')) . ' — cannot be modified.' : 'Highest amount first; ties go to the earliest server timestamp.' ?> Ranking is for evaluation only and does not award the property.</small></div>
-  <?php if ($recommended): ?><div class="alert alert-info">System recommendation (not an award): highest <strong>qualified</strong> bidder is <strong><?= e($recommended['full_name']) ?></strong> (<?= e($recommended['bidder_no']) ?>) at <strong><?= e(money($recommended['amount'])) ?></strong>, rank #<?= (int) ($recommended['rank_no'] ?? $recommended['rank']) ?>.
+  <?php if ($recommended): ?><div class="alert alert-info">System recommendation (not an award): <?= $p['sale_method'] === 'fcfs' && $p['reserved_user_id'] ? 'the <strong>reserved</strong> buyer, marked qualified, is' : 'highest <strong>qualified</strong> bidder is' ?> <strong><?= e($recommended['full_name']) ?></strong> (<?= e($recommended['bidder_no']) ?>) at <strong><?= e(money($recommended['amount'])) ?></strong>, rank #<?= (int) ($recommended['rank_no'] ?? $recommended['rank']) ?>.
     <?php if (can('award.recommend')): ?> <a href="<?= e(url('admin/award.php?property=' . $id)) ?>">Proceed to award workflow &raquo;</a><?php endif; ?></div>
   <?php elseif ($p['status'] === 'under_evaluation'): ?><div class="alert alert-warning">No bidder has been marked <strong>Qualified</strong> yet. Review each bidder's identity, documents, eligibility, payment capability and compliance, then set their evaluation status.</div><?php endif; ?>
   <div class="table-wrap"><table class="table">
-    <thead><tr><th>#</th><th>Bidder</th><th class="num">Bid amount</th><th>Timestamp (server)</th><th>Bid ref</th><th>Verification</th><th>Documents</th><th>GPS / IP</th><th>Evaluation</th></tr></thead>
+    <thead><tr><th>#</th><th>Bidder</th><th class="num">Bid amount</th><?php if (asset_mode()): ?><th>Payment terms</th><?php endif; ?><th>Timestamp (server)</th><th>Bid ref</th><th>Verification</th><th>Documents</th><th>GPS / IP</th><th>Evaluation</th></tr></thead>
     <tbody>
     <?php foreach ($ranking as $r): $rank = (int) ($r['rank_no'] ?? $r['rank']); $time = $r['bid_time'] ?? $r['submitted_at']; ?>
       <tr class="<?= $rank === 1 ? 'highlight' : '' ?><?= ($r['eval_status'] ?? '') === 'disqualified' ? ' muted-row' : '' ?>">
         <td><strong><?= $rank ?></strong></td>
         <td><a href="<?= e(url('admin/bidder_view.php?id=' . $r['user_id'])) ?>"><strong><?= e($r['full_name']) ?></strong></a><?= $r['company_name'] ? '<br><small>' . e($r['company_name']) . '</small>' : '' ?><br><small class="muted"><?= e($r['bidder_no']) ?> · <?= e($r['email']) ?> · <?= e($r['mobile']) ?></small>
           <?= (int) $r['is_flagged'] ? '<br><span class="badge badge-amber">Flagged</span>' : '' ?><?= (int) $r['is_blacklisted'] ? ' <span class="badge badge-red">Blacklisted</span>' : '' ?></td>
-        <td class="num"><strong><?= e(money($r['amount'])) ?></strong></td>
+        <td class="num"><strong><?= e(money($r['amount'])) ?></strong>
+          <?php $dec = Bidding::latestDecision((int) $r['bid_id']); if ($dec): ?><br><?= $dec['decision'] === 'countered' ? '<span class="badge badge-blue">Countered ' . e(money($dec['counter_amount'])) . '</span>' : '<span class="badge badge-red">Declined</span>' ?><?php endif; ?>
+          <?php if ($negotiating): ?>
+            <details class="mt-1 offer-actions"><summary class="small">Respond</summary>
+              <form method="post" class="mt-1" data-confirm="Stop accepting offers and send this offer for review and approval?"><?= Csrf::field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="bid_id" value="<?= (int) $r['bid_id'] ?>"><input type="hidden" name="action" value="select_offer">
+                <button class="btn btn-sm btn-success btn-block" type="submit">Accept for review</button></form>
+              <form method="post" class="mt-1"><?= Csrf::field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="bid_id" value="<?= (int) $r['bid_id'] ?>"><input type="hidden" name="action" value="counter">
+                <input class="form-control sm" name="counter_amount" inputmode="decimal" required placeholder="Counter-offer ₱">
+                <input class="form-control sm mt-1" name="remarks" maxlength="1000" placeholder="Remarks to buyer (optional)">
+                <button class="btn btn-sm btn-primary btn-block mt-1" type="submit">Send counter-offer</button></form>
+              <form method="post" class="mt-1"><?= Csrf::field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="bid_id" value="<?= (int) $r['bid_id'] ?>"><input type="hidden" name="action" value="decline">
+                <input class="form-control sm" name="remarks" maxlength="1000" placeholder="Reason (optional)">
+                <button class="btn btn-sm btn-outline btn-block mt-1" type="submit">Decline offer</button></form>
+            </details>
+          <?php endif; ?></td>
+        <?php if (asset_mode()): ?><td><small><?= e(Terms::describeTerm($bidInfo[(int) $r['bid_id']] ?? [])) ?></small></td><?php endif; ?>
         <td class="nowrap"><small><?= e(fmt_dt_precise($time)) ?></small></td>
         <td class="nowrap"><small><?= e($r['bid_ref']) ?></small></td>
         <td><?= status_badge($r['verification_status']) ?></td>
@@ -186,7 +246,7 @@ View::adminHeader($p['ref_no'] . ' — Bids & Evaluation');
         </td>
       </tr>
     <?php endforeach; ?>
-    <?php if (!$ranking): ?><tr><td colspan="9" class="muted">No bids.</td></tr><?php endif; ?>
+    <?php if (!$ranking): ?><tr><td colspan="<?= asset_mode() ? 10 : 9 ?>" class="muted">No bids.</td></tr><?php endif; ?>
     </tbody>
   </table></div>
 </div>
@@ -211,7 +271,7 @@ View::adminHeader($p['ref_no'] . ' — Bids & Evaluation');
     <thead><tr><th>Time (server)</th><th>Bid ref</th><th>Bidder</th><th>Type</th><th class="num">Amount</th><th>GPS</th><th>IP / device</th><th>Terms</th></tr></thead>
     <tbody><?php foreach ($history as $b): ?>
       <tr><td class="nowrap"><small><?= e(fmt_dt_precise($b['submitted_at'])) ?></small></td><td class="nowrap"><small><?= e($b['bid_ref']) ?></small><?= (int) $b['triggered_extension'] ? '<br><span class="badge badge-amber">Extended close</span>' : '' ?></td>
-        <td><?= e($b['full_name']) ?><br><small class="muted"><?= e($b['bidder_no']) ?></small></td><td><?= e(status_label($b['bid_type'])) ?></td><td class="num"><?= e(money($b['amount'])) ?></td>
+        <td><?= e($b['full_name']) ?><br><small class="muted"><?= e($b['bidder_no']) ?></small></td><td><?= e(status_label($b['bid_type'])) ?><?= $b['payment_term'] ? '<br><small class="muted">' . e(Terms::describeTerm($b)) . '</small>' : '' ?></td><td class="num"><?= e(money($b['amount'])) ?></td>
         <td><small><?= $b['gps_status'] === 'granted' ? '<a href="' . e($mapLink($b['gps_lat'], $b['gps_lng'])) . '" target="_blank" rel="noopener noreferrer">' . e($b['gps_lat'] . ', ' . $b['gps_lng']) . '</a><br>±' . e((string) $b['gps_accuracy']) . ' m @ ' . e(fmt_dt($b['gps_captured_at'], 'g:i:s A')) : e($b['gps_note'] ?: status_label($b['gps_status'])) ?></small></td>
         <td><small><?= e($b['ip_address']) ?><br><span class="muted" title="<?= e($b['user_agent']) ?>"><?= e(mb_substr((string) $b['device_info'], 0, 60)) ?></span></small></td>
         <td><small>T&amp;C v<?= e($b['terms_version']) ?> / P v<?= (int) $b['property_terms_version'] ?></small></td></tr>

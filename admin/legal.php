@@ -39,6 +39,6 @@ View::adminHeader('Terms & Privacy');
 </div>
 <div class="card"><h2>Version history</h2>
   <div class="table-wrap"><table class="table"><thead><tr><th>Version</th><th>Title</th><th>Published</th><th>By</th><th class="num">Acceptances</th><th>Current</th></tr></thead><tbody>
-  <?php foreach ($history as $h): ?><tr><td><?= e($h['version']) ?></td><td><details><summary><?= e($h['title']) ?></summary><div class="prose small mt-1"><?= safe_html($h['content']) ?></div></details></td><td><?= e(fmt_dt($h['created_at'])) ?></td><td><?= e($h['by_name'] ?? 'Installer') ?></td><td class="num"><?= (int) $h['acceptances'] ?></td><td><?= (int) $h['is_current'] ? '<span class="badge badge-green">Current</span>' : '' ?></td></tr><?php endforeach; ?>
+  <?php foreach ($history as $h): ?><tr><td><?= e($h['version']) ?></td><td><details><summary><?= e($h['title']) ?></summary><div class="prose small mt-1"><!--noterms--><?= safe_html($h['content']) ?><!--/noterms--></div></details></td><td><?= e(fmt_dt($h['created_at'])) ?></td><td><?= e($h['by_name'] ?? 'Installer') ?></td><td class="num"><?= (int) $h['acceptances'] ?></td><td><?= (int) $h['is_current'] ? '<span class="badge badge-green">Current</span>' : '' ?></td></tr><?php endforeach; ?>
   </tbody></table></div></div>
 <?php View::adminFooter();

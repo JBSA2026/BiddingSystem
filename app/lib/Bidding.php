@@ -100,8 +100,9 @@ final class Bidding
              JOIN bids b ON b.id = rs.bid_id
              JOIN users u ON u.id = rs.user_id
              LEFT JOIN property_bidders pb ON pb.property_id = rs.property_id AND pb.user_id = rs.user_id
-             WHERE rs.property_id = ? ORDER BY rs.rank_no ASC",
-            [$propertyId]
+             WHERE rs.property_id = ? AND rs.locked_at = (SELECT MAX(locked_at) FROM ranking_snapshots WHERE property_id = ?)
+             ORDER BY rs.rank_no ASC",
+            [$propertyId, $propertyId]
         );
     }
 
@@ -109,7 +110,14 @@ final class Bidding
     public static function recommendedBidder(int $propertyId): ?array
     {
         $rows = self::snapshot($propertyId) ?: self::ranking($propertyId);
+        $p = self::property($propertyId);
+        if ($p && $p['sale_method'] === 'fcfs' && $p['reserved_user_id']) {
+            $rows = array_values(array_filter($rows, static fn($r) => (int) $r['user_id'] === (int) $p['reserved_user_id']));
+        }
         foreach ($rows as $r) {
+            if ((self::latestDecision((int) ($r['bid_id'] ?? 0))['decision'] ?? '') === 'rejected') {
+                continue;
+            }
             if (($r['eval_status'] ?? '') === 'qualified' && !(int) $r['is_blacklisted']) {
                 return $r;
             }
@@ -144,7 +152,7 @@ final class Bidding
      * @param array{status:string,lat?:?string,lng?:?string,accuracy?:?string,captured_at?:?string} $gps
      * @return array{ok:bool,error?:string,bid?:array,extended?:bool}
      */
-    public static function submit(array $user, int $propertyId, string $action, ?string $amount, array $gps, string $deviceInfo): array
+    public static function submit(array $user, int $propertyId, string $action, ?string $amount, array $gps, string $deviceInfo, array $payTerms = []): array
     {
         $uid = (int) $user['id'];
         $property = self::property($propertyId);
@@ -182,6 +190,15 @@ final class Bidding
             'unavailable' => 'Location unavailable on device.',
             default => self::GPS_DENIED_NOTE,
         };
+
+        // Payment terms (Acquired Asset Sale mode): validated against what the property allows.
+        $term = null;
+        if (Terms::assetMode() && $action !== 'withdraw') {
+            $term = self::validatePaymentTerms($property, $payTerms);
+            if (is_string($term)) {
+                return ['ok' => false, 'error' => $term];
+            }
+        }
 
         $terms = Legal::current('terms');
         $privacy = Legal::current('privacy');
@@ -225,7 +242,7 @@ final class Bidding
                     DB::rollBack();
                     return ['ok' => false, 'error' => 'Your bid must be at least the minimum bid price of ' . money($p['starting_price']) . '.'];
                 }
-                $inc = amount_cents($p['min_increment']);
+                $inc = $p['sale_method'] === 'sealed' ? amount_cents($p['min_increment']) : 0;
                 if ($priorActive) {
                     if ((int) $p['higher_only']) {
                         $need = amount_cents($priorActive['amount']) + max($inc, 1);
@@ -239,7 +256,7 @@ final class Bidding
                         return ['ok' => false, 'error' => 'Your revised bid is the same as your current bid.'];
                     }
                 }
-                if ((int) $p['show_highest'] && $inc > 0) {
+                if ((int) $p['show_highest'] && $inc > 0 && $p['sale_method'] === 'sealed') {
                     $top = self::ranking($propertyId)[0] ?? null;
                     if ($top && (int) $top['user_id'] !== $uid && amount_cents($amt) < amount_cents($top['amount']) + $inc) {
                         DB::rollBack();
@@ -252,7 +269,7 @@ final class Bidding
             // Anti-sniping automatic extension (valid bids only, not withdrawals)
             $extended = false;
             $newClosing = $p['closing_at'];
-            if ($type !== 'withdrawal' && (int) $p['antisnipe_enabled'] && (int) $p['extensions_used'] < (int) $p['antisnipe_max_ext']) {
+            if ($type !== 'withdrawal' && $p['sale_method'] === 'sealed' && (int) $p['antisnipe_enabled'] && (int) $p['extensions_used'] < (int) $p['antisnipe_max_ext']) {
                 $remaining = strtotime($p['closing_at']) - $nowTs;
                 if ($remaining <= ((int) $p['antisnipe_trigger_min']) * 60) {
                     $newClosing = date('Y-m-d H:i:s', strtotime($p['closing_at']) + ((int) $p['antisnipe_extend_min']) * 60);
@@ -270,12 +287,16 @@ final class Bidding
 
             $prevHash = DB::val('SELECT hash FROM bids WHERE property_id = ? ORDER BY id DESC LIMIT 1', [$propertyId]) ?: str_repeat('0', 64);
             do {
-                $ref = make_reference('BID');
+                $ref = make_reference(Terms::assetMode() ? 'OFR' : 'BID');
             } while (DB::val('SELECT 1 FROM bids WHERE bid_ref = ?', [$ref]));
 
             $row = [
                 'bid_ref' => $ref, 'property_id' => $propertyId, 'user_id' => $uid, 'bid_type' => $type,
-                'amount' => $amt, 'previous_bid_id' => $prior['id'] ?? null, 'submitted_at' => $serverNow,
+                'amount' => $amt,
+                'payment_term' => $type === 'withdrawal' ? ($priorActive['payment_term'] ?? null) : ($term['payment_term'] ?? null),
+                'down_payment_pct' => $type === 'withdrawal' ? ($priorActive['down_payment_pct'] ?? null) : ($term['down_payment_pct'] ?? null),
+                'installment_months' => $type === 'withdrawal' ? ($priorActive['installment_months'] ?? null) : ($term['installment_months'] ?? null),
+                'previous_bid_id' => $prior['id'] ?? null, 'submitted_at' => $serverNow,
                 'ip_address' => client_ip(), 'user_agent' => user_agent(), 'device_info' => mb_substr($deviceInfo, 0, 500),
                 'gps_status' => $gpsStatus, 'gps_lat' => $lat !== null ? (string) $lat : null, 'gps_lng' => $lng !== null ? (string) $lng : null,
                 'gps_accuracy' => $acc !== null ? (string) $acc : null, 'gps_captured_at' => $gpsAt, 'gps_note' => $gpsNote,
@@ -301,6 +322,14 @@ final class Bidding
             Audit::log($auditAction, 'bid', $bidId,
                 $prior ? ['bid_ref' => $prior['bid_ref'], 'amount' => $prior['amount'], 'type' => $prior['bid_type']] : null,
                 ['bid_ref' => $ref, 'property' => $p['ref_no'], 'amount' => $amt, 'type' => $type, 'server_time' => $serverNow, 'gps' => $gpsStatus]);
+            // First come, first served: the first valid offer at or above the selling price reserves the property.
+            $reserved = false;
+            if ($type !== 'withdrawal' && $p['sale_method'] === 'fcfs' && amount_cents($amt) >= amount_cents($p['starting_price'])) {
+                self::closeLocked($p, 'reserved', ['system', null, 'First come, first served'], 'Reserved by ' . $user['bidder_no'] . ' (' . $ref . ')');
+                DB::update('properties', ['reserved_user_id' => $uid, 'reserved_bid_id' => $bidId, 'reserved_at' => now()], 'id = ?', [$propertyId]);
+                Audit::log('property_reserved', 'property', $propertyId, ['status' => 'open'], ['reserved_by' => $user['bidder_no'], 'bid_ref' => $ref, 'amount' => $amt], ['system', null, 'First come, first served']);
+                $reserved = true;
+            }
             if ($extended) {
                 Audit::log('closing_extended_antisnipe', 'property', $propertyId, ['closing_at' => $p['closing_at']],
                     ['closing_at' => $newClosing, 'extension_no' => (int) $p['extensions_used'] + 1, 'trigger_bid' => $ref], ['system', null, 'Anti-sniping rule']);
@@ -336,8 +365,24 @@ final class Bidding
                 Notifier::table(['Property' => $property['name'] . ' (' . $property['ref_no'] . ')', 'New closing time' => fmt_dt($newClosing, 'M j, Y g:i:s A')]),
             ], $pLink);
         }
+        if ($reserved) {
+            $fee = self::reservationDue(self::property($propertyId), $uid);
+            Notifier::bidder($user, 'property_reserved', 'Property reserved for you — ' . $property['name'], array_values(array_filter([
+                'Good news: your offer was the first qualified offer at or above the selling price, so this property is now RESERVED for you. Offers from other buyers are no longer accepted.',
+                Notifier::table(['Property' => $property['name'] . ' (' . $property['ref_no'] . ')', 'Your offer' => money($amt), 'Payment terms' => Terms::describeTerm($bid), 'Reference' => $ref]),
+                $fee ? 'Please pay the reservation fee of ' . money($fee['amount']) . ' on or before ' . fmt_dt($fee['due'], 'F j, Y') . '. If it is not paid on time, the reservation may be released.' : null,
+                'Cityland will review your documents and payment terms. The sale is final only after approval and a written Notice of Acceptance.',
+            ])), $fee ? 'payment.php?property=' . $propertyId . '&purpose=reservation' : 'dashboard.php', $fee ? 'Pay reservation fee' : null);
+            foreach (DB::all('SELECT u.* FROM property_bidders pb JOIN users u ON u.id = pb.user_id WHERE pb.property_id = ? AND u.id <> ? AND u.is_active = 1', [$propertyId, $uid]) as $other) {
+                Notifier::bidder($other, 'evaluation_status', 'Property reserved — ' . $property['name'], [
+                    'The property below has been reserved by another buyer on a first come, first served basis, so offers are no longer accepted. If the reservation is released, offers will reopen and you will be notified.',
+                    Notifier::table(['Property' => $property['name'] . ' (' . $property['ref_no'] . ')']),
+                ], 'dashboard.php');
+            }
+            Notifier::admins('closing_bidding_event', 'Property reserved: ' . $property['ref_no'], "Buyer {$user['bidder_no']} reserved {$property['name']} ({$property['ref_no']}) with an offer of " . money($amt) . " (first come, first served). Please review and approve or release the reservation.", 'admin/award.php?property=' . $propertyId);
+        }
         self::detectSuspicious($user, $property);
-        return ['ok' => true, 'bid' => $bid, 'extended' => $extended];
+        return ['ok' => true, 'bid' => $bid, 'extended' => $extended, 'reserved' => $reserved];
     }
 
     public static function bidHash(array $r): string
@@ -347,7 +392,8 @@ final class Bidding
             number_format((float) $r['amount'], 2, '.', ''), Audit::normTime((string) $r['submitted_at']), (string) $r['ip_address'],
             (string) $r['gps_status'], (string) ($r['gps_lat'] !== null ? number_format((float) $r['gps_lat'], 7, '.', '') : ''),
             (string) ($r['gps_lng'] !== null ? number_format((float) $r['gps_lng'], 7, '.', '') : ''), (string) $r['terms_version'],
-        ]));
+        ]) . (empty($r['payment_term']) ? '' : '|' . $r['payment_term'] . '|' . ($r['down_payment_pct'] !== null ? number_format((float) $r['down_payment_pct'], 2, '.', '') : '')
+            . '|' . ($r['installment_months'] ?? '')));
     }
 
     /** Verify the bid hash chain of a property. */
@@ -413,20 +459,7 @@ final class Bidding
                 DB::rollBack();
                 return false;
             }
-            $ranking = self::ranking($propertyId, false);
-            $lockedAt = now();
-            foreach ($ranking as $r) {
-                DB::insert('ranking_snapshots', ['property_id' => $propertyId, 'rank_no' => $r['rank'], 'user_id' => $r['user_id'],
-                    'bid_id' => $r['bid_id'], 'amount' => $r['amount'], 'bid_time' => $r['submitted_at'], 'locked_at' => $lockedAt]);
-            }
-            $newStatus = $ranking ? 'under_evaluation' : 'closed';
-            $upd = ['status' => $newStatus, 'closed_at' => $lockedAt];
-            if ($reason === 'manual' && strtotime($p['closing_at']) > time()) {
-                $upd['closing_at'] = $lockedAt; // early manual close
-            }
-            DB::update('properties', $upd, 'id = ?', [$propertyId]);
-            Audit::log('bidding_closed', 'property', $propertyId, ['status' => $p['status'], 'closing_at' => $p['closing_at']],
-                ['status' => $newStatus, 'reason' => $reason, 'remarks' => $remarks, 'ranked_bidders' => count($ranking), 'locked_at' => $lockedAt], $actor);
+            [$newStatus, $ranking] = self::closeLocked($p, $reason, $actor, $remarks);
             DB::commit();
         } catch (Throwable $e) {
             DB::rollBack();
@@ -440,6 +473,30 @@ final class Bidding
             'Cityland will now evaluate bidder identity, documents, eligibility and compliance. You will be notified of the result.',
         ], 'dashboard.php');
         return true;
+    }
+
+    /**
+     * Freeze the ranking and end bidding. The caller must hold the property row lock inside a transaction.
+     * @return array{0:string,1:array} new status, ranking
+     */
+    private static function closeLocked(array $p, string $reason, ?array $actor, ?string $remarks): array
+    {
+        $propertyId = (int) $p['id'];
+        $ranking = self::ranking($propertyId, false);
+        $lockedAt = now();
+        foreach ($ranking as $r) {
+            DB::insert('ranking_snapshots', ['property_id' => $propertyId, 'rank_no' => $r['rank'], 'user_id' => $r['user_id'],
+                'bid_id' => $r['bid_id'], 'amount' => $r['amount'], 'bid_time' => $r['submitted_at'], 'locked_at' => $lockedAt]);
+        }
+        $newStatus = $ranking ? 'under_evaluation' : 'closed';
+        $upd = ['status' => $newStatus, 'closed_at' => $lockedAt];
+        if (in_array($reason, ['manual', 'reserved', 'offer_selected'], true) && strtotime($p['closing_at']) > time()) {
+            $upd['closing_at'] = $lockedAt; // ended before the scheduled time
+        }
+        DB::update('properties', $upd, 'id = ?', [$propertyId]);
+        Audit::log('bidding_closed', 'property', $propertyId, ['status' => $p['status'], 'closing_at' => $p['closing_at']],
+            ['status' => $newStatus, 'reason' => $reason, 'remarks' => $remarks, 'ranked_bidders' => count($ranking), 'locked_at' => $lockedAt], $actor);
+        return [$newStatus, $ranking];
     }
 
     public static function cancel(int $propertyId, string $reason): void
@@ -602,11 +659,19 @@ final class Bidding
             switch ($u['eval_status']) {
                 case 'winning':
                     $bid = DB::one('SELECT * FROM bids WHERE id = ?', [$a['winning_bid_id']]);
-                    Notifier::bidder($u, 'winning_bidder', 'Congratulations — you are the winning bidder', [
-                        'We are pleased to inform you that, after evaluation and approval by Cityland management, you have been selected as the WINNING BIDDER.',
-                        Notifier::table(['Property' => $p['name'] . ' (' . $p['ref_no'] . ')', 'Winning bid' => money($bid['amount']), 'Bid reference' => $bid['bid_ref'], 'Approval reference' => $reference]),
+                    $fee = Terms::assetMode() ? self::reservationDue(self::property((int) $p['id']), (int) $u['id']) : null;
+                    $rows = ['Property' => $p['name'] . ' (' . $p['ref_no'] . ')', 'Winning bid' => money($bid['amount'])];
+                    if ($bid['payment_term']) {
+                        $rows['Payment terms'] = Terms::describeTerm($bid);
+                    }
+                    Notifier::bidder($u, 'winning_bidder', Terms::assetMode() ? 'Notice of Acceptance — ' . $p['name'] : 'Congratulations — you are the winning bidder', array_values(array_filter([
+                        Terms::assetMode()
+                            ? 'We are pleased to inform you that, after review and approval by Cityland management, your Offer to Purchase has been ACCEPTED.'
+                            : 'We are pleased to inform you that, after evaluation and approval by Cityland management, you have been selected as the WINNING BIDDER.',
+                        Notifier::table($rows + ['Bid reference' => $bid['bid_ref'], 'Approval reference' => $reference]),
+                        $fee && !in_array($fee['status'], ['pending', 'verified'], true) ? 'Please pay the reservation fee of ' . money($fee['amount']) . ' on or before ' . fmt_dt($fee['due'], 'F j, Y') . ' and submit your payment details online.' : null,
                         'A Cityland representative will contact you regarding the next steps, documentary requirements and payment schedule.',
-                    ], 'dashboard.php');
+                    ])), $fee ? 'payment.php?property=' . $p['id'] . '&purpose=reservation' : 'dashboard.php', $fee ? 'Pay reservation fee' : null);
                     break;
                 case 'backup':
                     Notifier::bidder($u, 'backup_bidder', 'Backup bidder notification — ' . $p['name'], [
@@ -634,6 +699,175 @@ final class Bidding
         Audit::log('award_rejected', 'award', $awardId, ['status' => 'pending_approval'], ['status' => 'rejected', 'remarks' => $remarks]);
     }
 
+    // ================================================================ asset sale: payment terms, offers, reservations
+    /**
+     * Validate the buyer's payment terms against the property.
+     * @return array{payment_term:string,down_payment_pct:?string,installment_months:?int}|string  terms, or an error message
+     */
+    public static function validatePaymentTerms(array $p, array $in): array|string
+    {
+        $allowed = Terms::allowedTerms($p);
+        $t = (string) ($in['payment_term'] ?? '');
+        if (count($allowed) === 1 && $t === '') {
+            $t = $allowed[0];
+        }
+        if (!in_array($t, $allowed, true)) {
+            return 'Please choose one of the payment terms offered for this property.';
+        }
+        $out = ['payment_term' => $t, 'down_payment_pct' => null, 'installment_months' => null];
+        if ($t === 'cash') {
+            return $out;
+        }
+        $minDp = (float) ($p['min_down_pct'] ?? 0);
+        $dp = filter_var($in['down_payment_pct'] ?? '', FILTER_VALIDATE_FLOAT);
+        if ($dp === false || $dp < 0 || $dp > 100 || $dp < $minDp) {
+            return 'Please enter a down payment between ' . rtrim(rtrim(number_format($minDp, 2), '0'), '.') . '% and 100%.';
+        }
+        $out['down_payment_pct'] = number_format((float) $dp, 2, '.', '');
+        if ($t === 'installment') {
+            $max = (int) ($p['max_installment_months'] ?? 0);
+            $m = filter_var($in['installment_months'] ?? '', FILTER_VALIDATE_INT);
+            if ($m === false || $m < 1 || ($max > 0 && $m > $max)) {
+                return 'Please enter the number of monthly installments' . ($max > 0 ? ' (1 to ' . $max . ')' : '') . '.';
+            }
+            $out['installment_months'] = $m;
+        }
+        return $out;
+    }
+
+    /** Latest rejection / counter-offer on a specific offer (null if none). */
+    public static function latestDecision(int $bidId): ?array
+    {
+        return $bidId ? DB::one('SELECT * FROM offer_decisions WHERE bid_id = ? ORDER BY id DESC LIMIT 1', [$bidId]) : null;
+    }
+
+    /**
+     * Negotiated sale: decline an offer, or answer it with a counter-offer. Recorded permanently; the buyer is notified
+     * and may revise the offer (or accept the counter-offer in one click).
+     */
+    public static function decideOffer(int $bidId, string $decision, ?string $counter, string $remarks, array $admin): void
+    {
+        $bid = DB::one('SELECT * FROM bids WHERE id = ?', [$bidId]);
+        $p = $bid ? self::property((int) $bid['property_id']) : null;
+        if (!$bid || !$p || $p['sale_method'] !== 'negotiated' || $p['status'] !== 'open') {
+            throw new RuntimeException('Offers can only be declined or countered on a negotiated sale while offers are open.');
+        }
+        if ((int) DB::val('SELECT MAX(id) FROM bids WHERE property_id = ? AND user_id = ?', [$bid['property_id'], $bid['user_id']]) !== $bidId || $bid['bid_type'] === 'withdrawal') {
+            throw new RuntimeException('This is no longer the buyer\'s current offer.');
+        }
+        if (!in_array($decision, ['rejected', 'countered'], true)) {
+            throw new RuntimeException('Invalid decision.');
+        }
+        if ($decision === 'countered' && ($counter === null || amount_cents($counter) <= amount_cents($bid['amount']))) {
+            throw new RuntimeException('The counter-offer must be higher than the buyer\'s offer of ' . money($bid['amount']) . '.');
+        }
+        $id = DB::insert('offer_decisions', ['property_id' => $p['id'], 'bid_id' => $bidId, 'user_id' => $bid['user_id'], 'decision' => $decision,
+            'counter_amount' => $decision === 'countered' ? $counter : null, 'remarks' => mb_substr($remarks, 0, 1000), 'decided_by' => $admin['id'], 'decided_at' => now()]);
+        Audit::log($decision === 'countered' ? 'offer_countered' : 'offer_declined', 'bid', $bidId, ['amount' => $bid['amount']],
+            ['decision_id' => $id, 'property' => $p['ref_no'], 'bid_ref' => $bid['bid_ref'], 'counter_amount' => $counter, 'remarks' => $remarks]);
+        $user = DB::one('SELECT * FROM users WHERE id = ?', [$bid['user_id']]);
+        $link = 'property.php?ref=' . rawurlencode($p['ref_no']) . '#bid';
+        if ($decision === 'countered') {
+            Notifier::bidder($user, 'offer_countered', 'Counter-offer received — ' . $p['name'], array_values(array_filter([
+                'Cityland has reviewed your offer and is proposing a counter-offer.',
+                Notifier::table(['Property' => $p['name'] . ' (' . $p['ref_no'] . ')', 'Your offer' => money($bid['amount']), 'Counter-offer' => money($counter), 'Valid while offers are open until' => fmt_dt($p['closing_at'])]),
+                $remarks !== '' ? 'Remarks: ' . $remarks : null,
+                'You can accept the counter-offer in one click on the property page, or submit a revised offer.',
+            ])), $link, 'View counter-offer');
+        } else {
+            Notifier::bidder($user, 'offer_declined', 'Update on your offer — ' . $p['name'], array_values(array_filter([
+                'Thank you for your offer. After review, Cityland is not able to accept it at this time.',
+                Notifier::table(['Property' => $p['name'] . ' (' . $p['ref_no'] . ')', 'Your offer' => money($bid['amount'])]),
+                $remarks !== '' ? 'Remarks: ' . $remarks : null,
+                'You may submit a revised offer while offers are open.',
+            ])), $link, 'View property');
+        }
+    }
+
+    /** Negotiated sale: stop accepting offers and send the selected offer to review/approval. */
+    public static function selectOffer(int $bidId, array $admin): int
+    {
+        $bid = DB::one('SELECT * FROM bids WHERE id = ?', [$bidId]);
+        $p = $bid ? self::property((int) $bid['property_id']) : null;
+        if (!$bid || !$p || $p['sale_method'] !== 'negotiated' || $p['status'] !== 'open' || $bid['bid_type'] === 'withdrawal') {
+            throw new RuntimeException('Only a current offer on an open negotiated sale can be selected.');
+        }
+        self::close((int) $p['id'], 'offer_selected', null, 'Offer ' . $bid['bid_ref'] . ' selected by ' . $admin['name']);
+        return (int) $p['id'];
+    }
+
+    /** First come, first served: release the reservation (e.g. fee not paid, documents incomplete) and reopen offers. */
+    public static function releaseReservation(int $propertyId, string $remarks, array $admin): void
+    {
+        DB::begin();
+        try {
+            $p = DB::one('SELECT * FROM properties WHERE id = ? FOR UPDATE', [$propertyId]);
+            if (!$p || $p['sale_method'] !== 'fcfs' || $p['status'] !== 'under_evaluation' || !$p['reserved_user_id']) {
+                throw new RuntimeException('There is no active reservation to release.');
+            }
+            if (DB::val("SELECT 1 FROM awards WHERE property_id = ? AND status IN ('pending_approval','approved')", [$propertyId])) {
+                throw new RuntimeException('A sale approval is pending or approved. Reject it first.');
+            }
+            $uid = (int) $p['reserved_user_id'];
+            DB::run("UPDATE property_bidders SET eval_status = 'disqualified', eval_remarks = ?, evaluated_by = ?, evaluated_at = ? WHERE property_id = ? AND user_id = ?",
+                [mb_substr('Reservation released: ' . $remarks, 0, 1000), $admin['id'], now(), $propertyId, $uid]);
+            $reopen = strtotime($p['closing_at']) > time() || strtotime($p['original_closing_at']) > time();
+            $closing = strtotime($p['original_closing_at']) > time() ? $p['original_closing_at'] : $p['closing_at'];
+            DB::update('properties', ['status' => $reopen ? 'open' : 'closed', 'closing_at' => $closing, 'reserved_user_id' => null, 'reserved_bid_id' => null,
+                'reserved_at' => null, 'closed_at' => $reopen ? null : $p['closed_at'], 'updated_at' => now()], 'id = ?', [$propertyId]);
+            Audit::log('reservation_released', 'property', $propertyId, ['reserved_user_id' => $uid, 'status' => $p['status']], ['status' => $reopen ? 'open' : 'closed', 'remarks' => $remarks]);
+            DB::commit();
+        } catch (Throwable $e) {
+            DB::rollBack();
+            throw $e;
+        }
+        $user = DB::one('SELECT * FROM users WHERE id = ?', [$uid]);
+        Notifier::bidder($user, 'evaluation_status', 'Reservation released — ' . $p['name'], [
+            'Your reservation of the property below has been released.',
+            Notifier::table(['Property' => $p['name'] . ' (' . $p['ref_no'] . ')', 'Reason' => $remarks]),
+            'If you have questions about this decision, please contact Cityland.',
+        ], 'dashboard.php');
+        if ($reopen) {
+            foreach (DB::all('SELECT u.* FROM property_bidders pb JOIN users u ON u.id = pb.user_id WHERE pb.property_id = ? AND u.id <> ? AND u.is_active = 1', [$propertyId, $uid]) as $other) {
+                Notifier::bidder($other, 'schedule_change', 'Offers reopened — ' . $p['name'], [
+                    'The reservation on the property below was released, and offers are being accepted again on a first come, first served basis.',
+                    Notifier::table(['Property' => $p['name'] . ' (' . $p['ref_no'] . ')', 'Selling price' => money($p['starting_price'])]),
+                ], 'property.php?ref=' . rawurlencode($p['ref_no']));
+            }
+        }
+    }
+
+    /**
+     * Reservation fee owed by a buyer, if any: the reserved buyer (first come, first served) or the approved buyer.
+     * @return array{amount:string,due:string,status:?string}|null  status = latest payment status (pending/verified/…) or null
+     */
+    public static function reservationDue(?array $p, int $userId): ?array
+    {
+        if (!$p || (float) ($p['reservation_fee'] ?? 0) <= 0) {
+            return null;
+        }
+        $from = null;
+        if ($p['sale_method'] === 'fcfs' && (int) $p['reserved_user_id'] === $userId && $p['reserved_at']) {
+            $from = $p['reserved_at'];
+        } else {
+            $from = DB::val("SELECT approved_at FROM awards WHERE property_id = ? AND winning_user_id = ? AND status = 'approved' ORDER BY id DESC LIMIT 1", [$p['id'], $userId]);
+        }
+        if (!$from) {
+            return null;
+        }
+        $status = DB::val("SELECT status FROM payments WHERE property_id = ? AND user_id = ? AND purpose = 'reservation' ORDER BY id DESC LIMIT 1", [$p['id'], $userId]);
+        return ['amount' => (string) $p['reservation_fee'], 'due' => date('Y-m-d 23:59:59', strtotime($from) + 86400 * max(1, (int) $p['reservation_days'])), 'status' => $status ?: null];
+    }
+
+    /** Status label for a property, aware of FCFS reservations ("Reserved"). */
+    public static function propertyStatusBadge(array $p): string
+    {
+        if ($p['status'] === 'under_evaluation' && ($p['sale_method'] ?? '') === 'fcfs' && !empty($p['reserved_user_id'])) {
+            return status_badge('reserved');
+        }
+        return status_badge($p['status']);
+    }
+
     // ================================================================ helpers
     public static function notifyParticipants(int $propertyId, string $template, string $subject, array $paragraphs, ?string $link = null): void
     {
@@ -654,6 +888,9 @@ final class Bidding
     /** Human-readable summary of a property's bid rules (shown to bidders BEFORE they bid). */
     public static function rulesSummary(array $p): array
     {
+        if (Terms::assetMode()) {
+            return self::saleRulesSummary($p);
+        }
         $r = [];
         $r[] = $p['bid_mode'] === 'single' ? 'One (1) bid only per bidder — bids cannot be revised.' : 'Multiple / revised bids are allowed. All previous bids are permanently retained.';
         if ($p['bid_mode'] === 'multiple') {
@@ -677,6 +914,39 @@ final class Bidding
             $r[] = 'A ' . ((int) $p['deposit_refundable'] ? 'refundable' : 'NON-refundable') . ' bid security deposit of ' . money($p['deposit_amount']) . ' is required before bidding.';
         }
         $r[] = 'Ranking is for evaluation only. The highest bid does not automatically win; awards require Cityland evaluation and management approval.';
+        return $r;
+    }
+
+    /** Plain-language rules shown to buyers in Acquired Asset Sale mode. */
+    private static function saleRulesSummary(array $p): array
+    {
+        $m = $p['sale_method'] ?? 'sealed';
+        $r = ['Sale method: ' . Terms::SALE_METHODS[$m] . '. ' . Terms::SALE_METHOD_HELP[$m]];
+        $r[] = 'Selling price: ' . money($p['starting_price']) . ($m === 'fcfs' ? ' (the minimum offer that can reserve the property).' : '. Offers below the selling price are not accepted.');
+        $r[] = 'Offers are accepted from ' . fmt_dt($p['opening_at'], 'M j, Y g:i A') . ' until ' . fmt_dt($p['closing_at'], 'M j, Y g:i A') . ' (server time).';
+        $terms = array_map(static fn($t) => Terms::PAYMENT_TERMS[$t], Terms::allowedTerms($p));
+        $t = 'Payment terms accepted: ' . implode(', ', $terms) . '.';
+        if (array_intersect(['installment', 'bank'], Terms::allowedTerms($p)) && (float) ($p['min_down_pct'] ?? 0) > 0) {
+            $t .= ' Minimum down payment: ' . rtrim(rtrim(number_format((float) $p['min_down_pct'], 2), '0'), '.') . '%.';
+        }
+        if (in_array('installment', Terms::allowedTerms($p), true) && (int) ($p['max_installment_months'] ?? 0) > 0) {
+            $t .= ' Installment up to ' . (int) $p['max_installment_months'] . ' months.';
+        }
+        $r[] = $t;
+        if ((float) ($p['reservation_fee'] ?? 0) > 0) {
+            $r[] = 'Reservation fee: ' . money($p['reservation_fee']) . ', payable within ' . (int) $p['reservation_days'] . ' day(s) after ' . ($m === 'fcfs' ? 'your offer reserves the property' : 'your offer is accepted') . '.';
+        }
+        if ($m !== 'fcfs') {
+            $r[] = $p['bid_mode'] === 'single' ? 'One offer per buyer. Offers cannot be revised.' : 'You may revise your offer while offers are open. Previous offers are kept on record.';
+        }
+        $r[] = (int) $p['allow_withdrawal'] ? 'You may withdraw your offer while offers are open (the withdrawal is recorded).' : 'Offers cannot be withdrawn once submitted.';
+        if ($p['gps_mode'] === 'required') {
+            $r[] = 'Location sharing is required to submit an offer for this property.';
+        }
+        if (Eligibility::depositRequired($p)) {
+            $r[] = 'A ' . ((int) $p['deposit_refundable'] ? 'refundable' : 'non-refundable') . ' offer deposit of ' . money($p['deposit_amount']) . ' is required before making an offer.';
+        }
+        $r[] = 'Competing offers and buyer identities are never disclosed. An offer is final only after Cityland review, approval and a written Notice of Acceptance.';
         return $r;
     }
 }

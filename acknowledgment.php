@@ -24,6 +24,7 @@ $ackHtml = static function () use ($bid, $p, $user): string {
       <tr><th>Location</th><td><?= e($p['location']) ?></td></tr>
       <tr><th>Submission type</th><td><?= e(status_label($bid['bid_type'])) ?></td></tr>
       <tr><th>Bid amount</th><td><strong style="font-size:1.25rem"><?= e(money($bid['amount'])) ?></strong></td></tr>
+      <?php if ($bid['payment_term']): ?><tr><th>Payment terms</th><td><?= e(Terms::describeTerm($bid)) ?></td></tr><?php endif; ?>
       <tr><th>Submission timestamp (server)</th><td><?= e(fmt_dt_precise($bid['submitted_at'])) ?> <?= e(date('T')) ?></td></tr>
       <tr><th>Bidder</th><td><?= e($user['full_name']) ?><?= $user['company_name'] ? ' / ' . e($user['company_name']) : '' ?> (<?= e($user['bidder_no']) ?>)</td></tr>
       <tr><th>Terms accepted</th><td>General Terms v<?= e($bid['terms_version'] ?? '—') ?> · Property terms v<?= (int) $bid['property_terms_version'] ?> · Privacy Notice v<?= e($bid['privacy_version'] ?? '—') ?></td></tr>

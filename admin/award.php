@@ -67,8 +67,8 @@ if (is_post()) {
 
 $rows = Bidding::snapshot($pid) ?: Bidding::ranking($pid, false);
 $recommended = Bidding::recommendedBidder($pid);
-$pending = DB::one("SELECT aw.*, u.full_name, u.bidder_no, u.company_name, b.amount, b.bid_ref, r.name AS rec_name FROM awards aw JOIN users u ON u.id = aw.winning_user_id JOIN bids b ON b.id = aw.winning_bid_id JOIN admins r ON r.id = aw.recommended_by WHERE aw.property_id = ? AND aw.status = 'pending_approval'", [$pid]);
-$approved = DB::one("SELECT aw.*, u.full_name, u.bidder_no, b.amount, b.bid_ref, ap.name AS app_name FROM awards aw JOIN users u ON u.id = aw.winning_user_id JOIN bids b ON b.id = aw.winning_bid_id LEFT JOIN admins ap ON ap.id = aw.approved_by WHERE aw.property_id = ? AND aw.status = 'approved'", [$pid]);
+$pending = DB::one("SELECT aw.*, u.full_name, u.bidder_no, u.company_name, b.amount, b.bid_ref, b.payment_term, b.down_payment_pct, b.installment_months, r.name AS rec_name FROM awards aw JOIN users u ON u.id = aw.winning_user_id JOIN bids b ON b.id = aw.winning_bid_id JOIN admins r ON r.id = aw.recommended_by WHERE aw.property_id = ? AND aw.status = 'pending_approval'", [$pid]);
+$approved = DB::one("SELECT aw.*, u.full_name, u.bidder_no, b.amount, b.bid_ref, b.payment_term, b.down_payment_pct, b.installment_months, ap.name AS app_name FROM awards aw JOIN users u ON u.id = aw.winning_user_id JOIN bids b ON b.id = aw.winning_bid_id LEFT JOIN admins ap ON ap.id = aw.approved_by WHERE aw.property_id = ? AND aw.status = 'approved'", [$pid]);
 $qualified = array_filter($rows, static fn($r) => ($r['eval_status'] ?? '') === 'qualified');
 $dual = Settings::bool('dual_auth_award', true);
 $steps = ['Bidding Closed', 'Evaluation', 'Qualified Highest Bidder', 'Management Approval', 'Awarded'];
@@ -83,12 +83,14 @@ $stepIdx = match (true) {
 View::adminHeader('Award workflow — ' . $p['ref_no']);
 ?>
 <ol class="process light mb-2"><?php foreach ($steps as $i => $s): ?><li class="<?= $i < $stepIdx ? 'done' : ($i === $stepIdx ? 'current' : '') ?>"><?= e($s) ?></li><?php endforeach; ?></ol>
-<div class="card"><h2 class="mb-0"><?= e($p['name']) ?></h2><span class="muted"><?= e($p['ref_no']) ?></span> <?= status_badge($p['status']) ?> · <a href="<?= e(url('admin/property_bids.php?id=' . $pid)) ?>">Back to bids &amp; evaluation</a></div>
+<div class="card"><h2 class="mb-0"><?= e($p['name']) ?></h2><span class="muted"><?= e($p['ref_no']) ?></span> <?= Bidding::propertyStatusBadge($p) ?> · <a href="<?= e(url('admin/property_bids.php?id=' . $pid)) ?>">Back to bids &amp; evaluation</a></div>
 
 <?php if ($approved): ?>
   <div class="card"><h2>Awarded</h2>
     <table class="kv"><tr><th>Winning bidder</th><td><?= e($approved['full_name']) ?> (<?= e($approved['bidder_no']) ?>)</td></tr>
       <tr><th>Winning bid</th><td><?= e(money($approved['amount'])) ?> — <?= e($approved['bid_ref']) ?></td></tr>
+      <?php if ($approved['payment_term']): ?><tr><th>Payment terms</th><td><?= e(Terms::describeTerm($approved)) ?></td></tr><?php endif; ?>
+      <?php $fee = Bidding::reservationDue($p, (int) $approved['winning_user_id']); if ($fee): ?><tr><th>Reservation fee</th><td><?= e(money($fee['amount'])) ?> due <?= e(fmt_dt($fee['due'], 'M j, Y')) ?> — <?= $fee['status'] ? status_badge($fee['status']) : '<span class="badge badge-amber">Not yet submitted</span>' ?></td></tr><?php endif; ?>
       <tr><th>Approved by</th><td><?= e($approved['app_name']) ?> on <?= e(fmt_dt($approved['approved_at'], 'M j, Y g:i:s A')) ?></td></tr>
       <tr><th>Approval reference</th><td><?= e($approved['approval_reference']) ?></td></tr>
       <tr><th>Remarks</th><td><?= nl2br(e($approved['approval_remarks'])) ?></td></tr>
@@ -98,6 +100,7 @@ View::adminHeader('Award workflow — ' . $p['ref_no']);
   <div class="card"><h2>Recommendation pending approval</h2>
     <table class="kv"><tr><th>Recommended winning bidder</th><td><strong><?= e($pending['full_name']) ?></strong> (<?= e($pending['bidder_no']) ?>)<?= $pending['company_name'] ? ' — ' . e($pending['company_name']) : '' ?></td></tr>
       <tr><th>Bid</th><td><?= e(money($pending['amount'])) ?> — <?= e($pending['bid_ref']) ?></td></tr>
+      <?php if ($pending['payment_term']): ?><tr><th>Payment terms</th><td><?= e(Terms::describeTerm($pending)) ?></td></tr><?php endif; ?>
       <tr><th>Backup bidder(s)</th><td><?php $bk = json_decode((string) $pending['backup_user_ids'], true) ?: []; echo $bk ? e(implode(', ', array_column(DB::all('SELECT bidder_no FROM users WHERE id IN (' . DB::in($bk) . ')', $bk), 'bidder_no'))) : '—'; ?></td></tr>
       <tr><th>Recommended by</th><td><?= e($pending['rec_name']) ?> on <?= e(fmt_dt($pending['recommended_at'])) ?></td></tr>
       <tr><th>Evaluation remarks</th><td><?= nl2br(e($pending['recommend_remarks'])) ?></td></tr></table>

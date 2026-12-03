@@ -59,6 +59,9 @@ set_exception_handler(static function (Throwable $e): void {
     echo '<!doctype html><meta charset="utf-8"><title>Error</title><div style="font-family:sans-serif;max-width:560px;margin:60px auto;padding:24px;border:1px solid #ddd;border-radius:8px"><h2>Something went wrong</h2><p>' . $msg . '</p><p><a href="' . e(url('')) . '">Return to home page</a></p></div>';
 });
 
+// Bring the database up to date after a code upload (no-op when already current).
+Migrator::run();
+
 if (PHP_SAPI !== 'cli') {
     Security::sendHeaders();
     Session::start();

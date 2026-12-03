@@ -212,7 +212,7 @@ View::header('Register as a Bidder', ['active' => 'register']);
       </fieldset>
 
       <fieldset class="fieldset"><legend>Data Privacy Consent</legend>
-        <div class="terms-box prose"><?= safe_html($privacy['content'] ?? '') ?></div>
+        <div class="terms-box prose"><!--noterms--><?= safe_html($privacy['content'] ?? '') ?><!--/noterms--></div>
         <label class="check"><input type="checkbox" name="consent_privacy" value="1" <?= old('consent_privacy') ? 'checked' : '' ?> required><span>I have read and understood the <a href="<?= e(url('privacy.php')) ?>" target="_blank" rel="noopener">Privacy Notice</a> (version <?= e($privacy['version'] ?? '1.0') ?>). <span class="req">*</span></span></label>
         <label class="check"><input type="checkbox" name="consent_processing" value="1" <?= old('consent_processing') ? 'checked' : '' ?> required><span>I freely give my consent to Cityland to collect, use, store and process my personal information, including my government ID and qualification documents, for the purposes stated in the Privacy Notice, in accordance with Republic Act No. 10173 (Data Privacy Act of 2012). <span class="req">*</span></span></label>
         <label class="check"><input type="checkbox" name="consent_terms" value="1" <?= old('consent_terms') ? 'checked' : '' ?> required><span>I have read and accept the <a href="<?= e(url('terms.php')) ?>" target="_blank" rel="noopener">Bidding Terms and Conditions</a> (version <?= e($terms['version'] ?? '1.0') ?>). <span class="req">*</span></span></label>

@@ -15,6 +15,12 @@ function config(string $key, mixed $default = null): mixed
 }
 
 /** True when running as a TEST / STAGING environment (config app.env = 'testing'). */
+/** Acquired Asset Sale mode (offers/buyers) instead of Online Property Bidding (bids/bidders). */
+function asset_mode(): bool
+{
+    return Terms::assetMode();
+}
+
 function is_testing(): bool
 {
     return config('app.env', 'production') === 'testing';
@@ -282,6 +288,9 @@ function mask_mobile(string $m): string
 
 function status_label(string $status): string
 {
+    if (($label = Terms::statusLabel($status)) !== null) {
+        return $label;
+    }
     return [
         'upcoming' => 'Upcoming', 'open' => 'Open', 'closed' => 'Closed',
         'under_evaluation' => 'Under Evaluation', 'awarded' => 'Awarded', 'cancelled' => 'Cancelled',

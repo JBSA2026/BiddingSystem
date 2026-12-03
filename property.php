@@ -31,6 +31,9 @@ if ($user) {
     }
     $participation = DB::one('SELECT * FROM property_bidders WHERE property_id = ? AND user_id = ?', [$pid, $user['id']]);
 }
+$assetMode = asset_mode();
+$decision = $myActive ? Bidding::latestDecision((int) $myActive['id']) : null;
+$allowedTerms = Terms::allowedTerms($p);
 $highest = (int) $p['show_highest'] ? Bidding::highest($pid) : null;
 $bidderCount = (int) $p['show_bidder_count'] ? count(Bidding::activeBids($pid)) : null;
 $isOpen = $p['status'] === 'open' && Bidding::secondsRemaining($p) > 0;
@@ -56,7 +59,7 @@ View::header($p['name']);
       <div class="muted"><?= e($p['location']) ?></div>
     </div>
     <div class="btn-row no-print">
-      <?= status_badge($p['status']) ?>
+      <?= Bidding::propertyStatusBadge($p) ?>
       <button type="button" class="btn btn-outline btn-sm" data-print>Print details</button>
     </div>
   </div>
@@ -89,10 +92,16 @@ View::header($p['name']);
           <tr><th>Location</th><td><?= e($p['location']) ?><?= $p['city'] ? ', ' . e($p['city']) : '' ?></td></tr>
           <tr><th>Floor area</th><td><?= $p['floor_area'] ? e(number_format((float) $p['floor_area'], 2)) . ' sqm' : '—' ?></td></tr>
           <tr><th>Starting / minimum bid</th><td><strong><?= e(money($p['starting_price'])) ?></strong></td></tr>
+          <?php if ($assetMode): ?>
+          <tr><th>Sale method</th><td><?= e(Terms::SALE_METHODS[$p['sale_method']]) ?></td></tr>
+          <tr><th>Payment terms</th><td><?= e(implode(', ', array_map(static fn($t) => Terms::PAYMENT_TERMS[$t], $allowedTerms))) ?></td></tr>
+          <?php if ((float) $p['reservation_fee'] > 0): ?><tr><th>Reservation fee</th><td><?= e(money($p['reservation_fee'])) ?> <small class="muted">(due within <?= (int) $p['reservation_days'] ?> day(s))</small></td></tr><?php endif; ?>
+          <?php else: ?>
           <tr><th>Minimum bid increment</th><td><?= (float) $p['min_increment'] > 0 ? e(money($p['min_increment'])) : 'Not applicable' ?></td></tr>
+          <?php endif; ?>
           <tr><th>Bid opening</th><td><?= e(fmt_dt($p['opening_at'], 'l, M j, Y g:i A')) ?></td></tr>
           <tr><th>Bid closing</th><td><?= e(fmt_dt($p['closing_at'], 'l, M j, Y g:i A')) ?><?php if ($p['closing_at'] !== $p['original_closing_at']): ?><br><small class="muted">Originally <?= e(fmt_dt($p['original_closing_at'])) ?><?= (int) $p['extensions_used'] ? ' · extended ' . (int) $p['extensions_used'] . '× by anti-sniping rule' : '' ?></small><?php endif; ?></td></tr>
-          <tr><th>Bidding status</th><td><?= status_badge($p['status']) ?></td></tr>
+          <tr><th>Bidding status</th><td><?= Bidding::propertyStatusBadge($p) ?></td></tr>
           <?php if (Eligibility::depositRequired($p)): ?><tr><th>Bid security deposit</th><td><?= e(money($p['deposit_amount'])) ?> (<?= (int) $p['deposit_refundable'] ? 'refundable' : 'non-refundable' ?>)</td></tr><?php endif; ?>
         </table>
         <?php if ($p['description']): ?><h3 class="mt-3">Description</h3><div class="prose"><?= nl2p($p['description']) ?></div><?php endif; ?>
@@ -125,7 +134,7 @@ View::header($p['name']);
         <h2>Terms and Conditions</h2>
         <?php if ($p['terms']): ?>
           <h3>Property-specific terms <small class="muted">(version <?= (int) $p['terms_version'] ?>)</small></h3>
-          <div class="terms-box prose"><?= safe_html($p['terms']) ?></div>
+          <div class="terms-box prose"><!--noterms--><?= safe_html($p['terms']) ?><!--/noterms--></div>
         <?php endif; ?>
         <p>General bidding terms: <a href="<?= e(url('terms.php')) ?>" target="_blank" rel="noopener"><?= e($terms['title'] ?? 'Terms and Conditions') ?> (version <?= e($terms['version'] ?? '1.0') ?>)</a> · <a href="<?= e(url('privacy.php')) ?>" target="_blank" rel="noopener">Privacy Notice</a></p>
       </div>
@@ -139,7 +148,13 @@ View::header($p['name']);
     <aside class="sticky-side" id="bid">
       <div class="card">
         <div class="price-box"><div class="label">Starting / minimum bid</div><div class="value"><?= e(money($p['starting_price'])) ?></div></div>
-        <?php if ($p['status'] === 'open'): ?>
+        <?php if ($assetMode && in_array($p['status'], ['open', 'upcoming'], true)): ?>
+          <div class="countdown offer-period">
+            <div class="cd-label"><?= $p['status'] === 'open' ? 'Accepting offers until' : 'Offers open on' ?></div>
+            <div class="cd-value offer-date"><?= e(fmt_dt($p['status'] === 'open' ? $p['closing_at'] : $p['opening_at'], 'M j, Y · g:i A')) ?></div>
+            <div class="cd-sub"><?= e(Terms::SALE_METHODS[$p['sale_method']]) ?></div>
+          </div>
+        <?php elseif ($p['status'] === 'open'): ?>
           <div class="countdown" data-countdown data-mode="closing" data-status="open" data-property-id="<?= $pid ?>" data-remaining="<?= Bidding::secondsRemaining($p) ?>">
             <div class="cd-label">Bidding closes in</div><div class="cd-value"><?= e(human_remaining(Bidding::secondsRemaining($p))) ?></div>
             <div class="cd-sub">Official closing: <?= e(fmt_dt($p['closing_at'], 'M j, Y g:i:s A')) ?> (server time)</div>
@@ -150,8 +165,9 @@ View::header($p['name']);
             <div class="cd-sub">Opens <?= e(fmt_dt($p['opening_at'])) ?></div>
           </div>
         <?php else: ?>
-          <div class="countdown ended"><div class="cd-label">Bidding status</div><div class="cd-value" style="font-size:1.3rem"><?= e(status_label($p['status'])) ?></div>
-            <div class="cd-sub"><?= $p['status'] === 'cancelled' ? 'This bidding event was cancelled.' : 'No further bids are accepted. All records are preserved.' ?></div></div>
+          <?php $isReserved = $p['status'] === 'under_evaluation' && $p['sale_method'] === 'fcfs' && $p['reserved_user_id']; ?>
+          <div class="countdown ended"><div class="cd-label">Bidding status</div><div class="cd-value" style="font-size:1.3rem"><?= e(status_label($isReserved ? 'reserved' : $p['status'])) ?></div>
+            <div class="cd-sub"><?= $p['status'] === 'cancelled' ? 'This bidding event was cancelled.' : ($isReserved ? 'This property is reserved. Offers are no longer accepted.' : 'No further bids are accepted. All records are preserved.') ?></div></div>
         <?php endif; ?>
 
         <?php if ($highest !== null || $bidderCount !== null): ?>
@@ -168,6 +184,21 @@ View::header($p['name']);
             <?php if ($position !== null): ?><br><small>Your current ranking: <strong>#<?= (int) $position ?></strong> (for evaluation only)</small><?php endif; ?>
             <br><a href="<?= e(url('acknowledgment.php?ref=' . rawurlencode($myActive['bid_ref']))) ?>" class="small">View acknowledgment</a>
           </div>
+          <?php if ($decision && $isOpen && $decision['decision'] === 'countered'): ?>
+            <div class="alert alert-success counter-box">
+              <strong>Counter-offer from Cityland: <?= e(money($decision['counter_amount'])) ?></strong>
+              <?php if ($decision['remarks']): ?><br><small><?= e($decision['remarks']) ?></small><?php endif; ?>
+              <form method="post" action="<?= e(url('bid.php')) ?>" class="mt-1" data-confirm="Accept the counter-offer of <?= e(money($decision['counter_amount'])) ?>? This becomes your new binding offer.">
+                <?= Csrf::field() ?><input type="hidden" name="property_id" value="<?= $pid ?>"><input type="hidden" name="action" value="accept_counter">
+                <input type="hidden" name="decision_id" value="<?= (int) $decision['id'] ?>"><input type="hidden" name="gps_status" value="not_requested">
+                <label class="check small"><input type="checkbox" name="accept_terms" value="1" required><span>I accept the Terms and Conditions and the rules above.</span></label>
+                <button class="btn btn-primary btn-sm btn-block" type="submit">Accept counter-offer</button>
+              </form>
+              <small>Or submit a different revised offer below.</small>
+            </div>
+          <?php elseif ($decision && $isOpen && $decision['decision'] === 'rejected'): ?>
+            <div class="alert alert-warning">Your offer was not accepted<?= $decision['remarks'] ? ': ' . e($decision['remarks']) : '' ?>. You may submit a revised offer below.</div>
+          <?php endif; ?>
         <?php elseif ($myBids && $myBids[0]['bid_type'] === 'withdrawal'): ?>
           <div class="alert alert-warning">You withdrew your bid (ref <?= e($myBids[0]['bid_ref']) ?>).</div>
         <?php endif; ?>
@@ -191,11 +222,11 @@ View::header($p['name']);
             <button class="btn btn-primary btn-block" type="submit">Request to join this bidding event</button></form>
         <?php endif; ?>
 
-        <?php if (!$user): ?>
+        <?php if (!$user && in_array($p['status'], ['open', 'upcoming'], true)): ?>
           <a class="btn btn-gold btn-lg btn-block" href="<?= e(url('register.php')) ?>">Register to Bid</a>
           <p class="text-center small mt-1">Already registered? <a href="<?= e(url('login.php')) ?>">Sign in</a></p>
         <?php elseif ($isOpen && $canRevise): ?>
-          <form method="post" action="<?= e(url('bid.php')) ?>" id="bid-form" data-gps-required="<?= $p['gps_mode'] === 'required' ? '1' : '0' ?>" data-eligible="<?= $elig['ok'] ? '1' : '0' ?>"
+          <form method="post" action="<?= e(url('bid.php')) ?>" id="bid-form" data-noun="<?= $assetMode ? 'offer' : 'bid' ?>" data-gps-required="<?= $p['gps_mode'] === 'required' ? '1' : '0' ?>" data-eligible="<?= $elig['ok'] ? '1' : '0' ?>"
                 data-confirm="Please confirm: submit a bid of {amount} for <?= e($p['name']) ?> (<?= e($p['ref_no']) ?>)? Your bid is binding and will be permanently recorded.">
             <?= Csrf::field() ?>
             <input type="hidden" name="property_id" value="<?= $pid ?>">
@@ -206,12 +237,34 @@ View::header($p['name']);
             <div class="form-group">
               <label class="form-label" for="amount"><?= $myActive ? 'Revised bid amount' : 'Your bid amount' ?> <span class="req">*</span></label>
               <div class="input-prefix"><span>₱</span><input class="form-control" id="amount" name="amount" inputmode="decimal" autocomplete="off" required placeholder="<?= e(number_format($suggest, 2)) ?>" <?= $elig['ok'] ? '' : 'disabled' ?>></div>
-              <span class="form-help">Minimum acceptable: <?= e(money($suggest)) ?><?= (float) $p['min_increment'] > 0 ? ' · Increment: ' . e(money($p['min_increment'])) : '' ?></span>
+              <span class="form-help">Minimum acceptable: <?= e(money($suggest)) ?><?= (float) $p['min_increment'] > 0 && $p['sale_method'] === 'sealed' ? ' · Increment: ' . e(money($p['min_increment'])) : '' ?></span>
             </div>
+            <?php if ($assetMode): $curTerm = $myActive['payment_term'] ?? $allowedTerms[0]; ?>
+            <fieldset class="form-group pay-terms" data-pay-terms>
+              <legend class="form-label">Payment terms <span class="req">*</span></legend>
+              <div class="term-options">
+                <?php foreach ($allowedTerms as $t): ?>
+                  <label class="term-option"><input type="radio" name="payment_term" value="<?= e($t) ?>" <?= $curTerm === $t ? 'checked' : '' ?> <?= $elig['ok'] ? '' : 'disabled' ?>><span><?= e(Terms::PAYMENT_TERMS[$t]) ?></span></label>
+                <?php endforeach; ?>
+              </div>
+              <?php if (array_intersect(['installment', 'bank'], $allowedTerms)): ?>
+              <div class="form-row term-details" data-term-details>
+                <div class="form-group" data-show-for="installment bank"><label class="form-label" for="down_payment_pct">Down payment (%)</label>
+                  <input class="form-control" id="down_payment_pct" name="down_payment_pct" inputmode="decimal" value="<?= e($myActive['down_payment_pct'] ?? ($p['min_down_pct'] ?? '')) ?>" <?= $elig['ok'] ? '' : 'disabled' ?>>
+                  <?php if ((float) $p['min_down_pct'] > 0): ?><span class="form-help">Minimum <?= e(rtrim(rtrim(number_format((float) $p['min_down_pct'], 2), '0'), '.')) ?>%</span><?php endif; ?></div>
+                <?php if (in_array('installment', $allowedTerms, true)): ?>
+                <div class="form-group" data-show-for="installment"><label class="form-label" for="installment_months">Monthly installments</label>
+                  <input class="form-control" id="installment_months" name="installment_months" inputmode="numeric" value="<?= e($myActive['installment_months'] ?? '') ?>" <?= $elig['ok'] ? '' : 'disabled' ?>>
+                  <?php if ((int) $p['max_installment_months'] > 0): ?><span class="form-help">Up to <?= (int) $p['max_installment_months'] ?> months</span><?php endif; ?></div>
+                <?php endif; ?>
+              </div>
+              <?php endif; ?>
+            </fieldset>
+            <?php endif; ?>
 
             <div class="gps-panel">
               <strong>Location consent <?= $p['gps_mode'] === 'required' ? '(required for this event)' : '(optional)' ?></strong>
-              <div class="small mt-1"><?= safe_html($gpsDoc['content'] ?? '') ?></div>
+              <div class="small mt-1"><!--noterms--><?= safe_html($gpsDoc['content'] ?? '') ?><!--/noterms--></div>
               <div class="btn-row mt-1">
                 <button type="button" class="btn btn-sm btn-primary" id="gps-allow" <?= $elig['ok'] ? '' : 'disabled' ?>>Share my location</button>
                 <?php if ($p['gps_mode'] !== 'required'): ?><button type="button" class="btn btn-sm btn-outline" id="gps-decline" <?= $elig['ok'] ? '' : 'disabled' ?>>Don't share</button><?php endif; ?>

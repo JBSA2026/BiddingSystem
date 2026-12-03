@@ -5,6 +5,7 @@ final class View
 {
     public static function header(string $title, array $opts = []): void
     {
+        Terms::bufferPage();
         $pageTitle = $title;
         $bodyClass = $opts['body_class'] ?? '';
         $active = $opts['active'] ?? '';
@@ -23,6 +24,7 @@ final class View
 
     public static function adminHeader(string $title, string $active = ''): void
     {
+        Terms::bufferPage();
         $pageTitle = $title;
         $admin = Auth::admin();
         $unread = $admin ? Notifier::unreadCount('admin', (int) $admin['id']) : 0;

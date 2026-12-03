@@ -19,6 +19,7 @@ VIEW PROPERTY → REGISTER → VERIFY ACCOUNT → REVIEW TERMS → SUBMIT BID �
 | Admin | Role-based portal (Super Admin, Bidding Administrator, Approving Officer, Auditor), reports, CSV/Excel export, backups |
 | Integrity | Hash-chained bids and audit log, optional DB triggers that block UPDATE/DELETE, integrity checker |
 | Security | Argon2id/bcrypt hashing, CSRF protection, prepared statements, output escaping, strict CSP, secure uploads, rate limiting, lockout, session expiry, admin TOTP 2FA |
+| Asset sale mode | One switch turns the site into an **Acquired Asset Sale**: offers, buyers, selling price, payment terms (cash / installment / bank), reservation fee, and sealed, negotiated (counter-offers) or first-come-first-served sales. See [docs/ASSET_SALE.md](docs/ASSET_SALE.md) |
 | Privacy | Privacy Notice, versioned Terms, recorded consents (date/time, user, version), GPS consent, retention policy, DPO contact (RA 10173 / NPC principles) |
 
 ## Try it first: test environment
@@ -41,6 +42,7 @@ UAT checklist are in **[docs/TESTING.md](docs/TESTING.md)**.
 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Basic guide for bidders |
 | [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | Backup and restore procedure |
 | [docs/SECURITY.md](docs/SECURITY.md) | Security, integrity and data-privacy design |
+| [docs/ASSET_SALE.md](docs/ASSET_SALE.md) | Acquired Asset Sale mode: sale methods, payment terms, reservation fee |
 | [docs/LICENSING.md](docs/LICENSING.md) | License keys, expiry/grace/lock rules, plan limits, license generator |
 
 ## Quick start (cPanel)

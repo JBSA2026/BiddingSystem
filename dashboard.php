@@ -15,6 +15,22 @@ $bids = DB::all('SELECT b.*, p.name AS property_name, p.ref_no FROM bids b JOIN 
 $notifs = DB::all("SELECT * FROM notifications WHERE recipient_type = 'bidder' AND recipient_id = ? ORDER BY id DESC LIMIT 5", [$uid]);
 $docReqs = DB::all("SELECT * FROM requirement_types WHERE is_active = 1 AND (scope = 'registration' OR id IN (SELECT pr.requirement_type_id FROM property_requirements pr JOIN property_bidders pb ON pb.property_id = pr.property_id WHERE pb.user_id = ?)) ORDER BY sort_order", [$uid]);
 
+// Things the buyer needs to act on (Acquired Asset Sale mode): counter-offers and reservation fees.
+$actions = [];
+foreach ($joined as $j) {
+    $last = DB::one('SELECT * FROM bids WHERE property_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1', [$j['id'], $uid]);
+    $d = $last && $last['bid_type'] !== 'withdrawal' ? Bidding::latestDecision((int) $last['id']) : null;
+    if ($d && $j['status'] === 'open') {
+        $actions[] = $d['decision'] === 'countered'
+            ? ['info', 'Counter-offer of ' . money($d['counter_amount']) . ' on ' . $j['name'] . ' (your offer: ' . money($last['amount']) . ').', 'property.php?ref=' . rawurlencode($j['ref_no']) . '#bid', 'View counter-offer']
+            : ['warning', 'Your offer of ' . money($last['amount']) . ' on ' . $j['name'] . ' was not accepted. You may submit a revised offer.', 'property.php?ref=' . rawurlencode($j['ref_no']) . '#bid', 'Revise offer'];
+    }
+    $fee = Bidding::reservationDue($j, $uid);
+    if ($fee && !in_array($fee['status'], ['pending', 'verified'], true)) {
+        $actions[] = ['warning', 'Reservation fee of ' . money($fee['amount']) . ' for ' . $j['name'] . ' is due on ' . fmt_dt($fee['due'], 'M j, Y') . '.', 'payment.php?property=' . $j['id'] . '&purpose=reservation', 'Pay reservation fee'];
+    }
+}
+
 View::header('My Dashboard', ['active' => 'dashboard']);
 ?>
 <section class="container section">
@@ -23,6 +39,9 @@ View::header('My Dashboard', ['active' => 'dashboard']);
     <a class="btn btn-gold" href="<?= e(url('')) ?>">Browse properties</a>
   </div>
 
+  <?php foreach ($actions as [$type, $msg, $link, $label]): ?>
+    <div class="alert alert-<?= e($type) ?> action-alert"><span><?= e($msg) ?></span> <a class="btn btn-sm btn-primary" href="<?= e(url($link)) ?>"><?= e($label) ?></a></div>
+  <?php endforeach; ?>
   <div class="grid grid-4 mb-3">
     <div class="stat"><div class="l">Verification</div><div class="n" style="font-size:1rem;margin-top:6px"><?= status_badge($user['verification_status']) ?></div></div>
     <div class="stat gold"><div class="l">Properties joined</div><div class="n"><?= count($joined) ?></div></div>
@@ -49,7 +68,7 @@ View::header('My Dashboard', ['active' => 'dashboard']);
               <tr>
                 <td><a href="<?= e(url('property.php?ref=' . rawurlencode($j['ref_no']))) ?>"><strong><?= e($j['name']) ?></strong></a><br><small class="muted"><?= e($j['ref_no']) ?> · closes <?= e(fmt_dt($j['closing_at'])) ?></small>
                   <?php if ($j['access_status'] === 'pending'): ?><br><?= status_badge('pending') ?> <small>pre-qualification</small><?php elseif ($j['access_status'] === 'rejected'): ?><br><small class="muted">Pre-qualification not approved</small><?php endif; ?></td>
-                <td><?= status_badge($j['status']) ?></td>
+                <td><?= Bidding::propertyStatusBadge($j) ?></td>
                 <td class="num"><?= $active ? e(money($active['amount'])) . '<br><small class="muted">' . e($active['bid_ref']) . '</small>' : ($last ? '<small class="muted">Withdrawn</small>' : '—') ?></td>
                 <td><?= $rank !== null ? '#' . (int) $rank : '<small class="muted">' . ((int) $j['show_ranking'] ? '—' : 'Not disclosed') . '</small>' ?></td>
                 <td><?= $resultStatus ? status_badge($resultStatus) : '<small class="muted">Pending close</small>' ?></td>

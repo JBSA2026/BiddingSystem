@@ -53,6 +53,8 @@ final class Mailer
         if (!filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
             return;
         }
+        $subject = Terms::text($subject);
+        $html = Terms::html($html);
         DB::insert('email_queue', [
             'to_email' => $toEmail, 'to_name' => $toName, 'subject' => mb_substr($subject, 0, 255),
             'body_html' => $html, 'body_text' => self::toText($html), 'template' => $template,

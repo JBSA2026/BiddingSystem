@@ -1,5 +1,7 @@
 # Administrator Guide
 
+> Selling acquired assets instead of running bidding events? See **[ASSET_SALE.md](ASSET_SALE.md)** for the Acquired Asset Sale mode.
+
 ## 1. Administrator setup procedure (first day)
 
 1. Sign in at `https://your-domain/admin/` with the Super Admin account created by the installer.

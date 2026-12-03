@@ -5,7 +5,7 @@ $nav = [
     ['bidders.php', 'Bidders', 'bidders.view'],
     ['bids.php', 'All Bids', 'bids.view'],
     ['approvals.php', 'Approvals', 'dashboard.view'],
-    ['payments.php', 'Bid Security', 'payments.view'],
+    ['payments.php', asset_mode() ? 'Payments' : 'Bid Security', 'payments.view'],
     ['reports.php', 'Reports', 'reports.export'],
     ['audit.php', 'Audit Trail', 'audit.view'],
     ['requirements.php', 'Requirements', 'settings.manage'],

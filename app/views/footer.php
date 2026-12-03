@@ -2,7 +2,7 @@
 <footer class="site-footer">
   <div class="container footer-grid">
     <div>
-      <div class="footer-brand"><span class="logo-chip"><img src="<?= e(asset('img/logo.png')) ?>" alt="" width="46" height="46"></span><strong><?= e(setting('company_name', 'Cityland')) ?></strong></div>
+      <div class="footer-brand"><span class="brand-plate"><img src="<?= e(asset('img/logo-full.png')) ?>" alt="<?= e(setting('company_name', 'Cityland')) ?>" width="216" height="60"></span></div>
       <p>The official online bidding platform for Cityland condominium units, parking slots, properties and other assets — transparent, secure and fully audited.</p>
     </div>
     <div>

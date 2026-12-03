@@ -38,7 +38,7 @@ Useful commands:
 |---|---|
 | `docker compose logs app` | Shows the test accounts again |
 | `docker compose exec app php tools/testenv.php reset` | Wipes and reloads fresh test data (or use Admin → Test tools) |
-| `docker compose exec app sh tests/run-e2e.sh` | Runs the automated suite (≈90 checks) on a **separate** database |
+| `docker compose exec app sh tests/run-e2e.sh` | Runs the automated suite (≈140 checks) on a **separate** database |
 | `docker compose down` | Stops the environment (data is kept) |
 | `docker compose down -v` | Stops it and deletes all test data |
 
@@ -171,6 +171,6 @@ Tick each item and note any issue with a screenshot.
 
 ## Automated tests
 
-`tests/run-e2e.sh` runs about 90 end-to-end checks covering registration, OTP, duplicates, uploads, CSRF, CAPTCHA, eligibility,
+`tests/run-e2e.sh` runs about 140 end-to-end checks (bidding mode and Acquired Asset Sale mode) covering registration, OTP, duplicates, uploads, CSRF, CAPTCHA, eligibility,
 bidding rules, GPS, immutability triggers, anti-sniping, dual authorization, closing, evaluation, award, exports, audit integrity,
 backups, XSS and brute-force protection. It uses its own database (`cityland_e2e`) and a temporary web server.

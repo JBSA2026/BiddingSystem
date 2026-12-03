@@ -11,11 +11,11 @@ View::header('Privacy Notice');
   <div class="card">
     <h1><?= e($doc['title'] ?? 'Privacy Notice') ?></h1>
     <p class="muted">Version <?= e($doc['version'] ?? '') ?> · effective <?= e(fmt_dt($doc['created_at'] ?? null, 'F j, Y')) ?></p>
-    <div class="prose"><?= safe_html($doc['content'] ?? '') ?></div>
+    <div class="prose"><!--noterms--><?= safe_html($doc['content'] ?? '') ?><!--/noterms--></div>
   </div>
   <div class="card">
     <h2>Location (GPS) consent</h2>
-    <div class="prose"><?= safe_html($gps['content'] ?? '') ?></div>
+    <div class="prose"><!--noterms--><?= safe_html($gps['content'] ?? '') ?><!--/noterms--></div>
   </div>
   <div class="card" id="retention">
     <h2>Data retention policy</h2>

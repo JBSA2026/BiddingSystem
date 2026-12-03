@@ -523,3 +523,38 @@ body.admin { background: var(--bg); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 .pay-card .offline-pay.mt-3 { border-top: 1px solid var(--line); padding-top: 16px; }
 .pay-card .offline-pay h3 { margin: 0 0 6px; font-size: 1.02rem; }
+.mode-option { display: block; cursor: pointer; margin: 0; }
+.mode-option input { position: absolute; opacity: 0; }
+.mode-option > span { display: block; height: 100%; border: 2px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.mode-option strong { display: block; }
+.mode-option small { display: block; color: var(--muted); margin-top: 4px; }
+.mode-option input:checked + span { border-color: var(--brand, #3E7D25); box-shadow: 0 0 0 3px rgba(62,125,37,.15); }
+.mode-option input:focus-visible + span { outline: 2px solid var(--brand, #3E7D25); outline-offset: 2px; }
+.action-alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+/* Acquired Asset Sale: offer period + payment terms */
+.countdown.offer-period .offer-date { font-size: 1.35rem; }
+.pay-terms { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+.pay-terms legend { padding: 0; margin-bottom: 6px; }
+.term-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.term-option { margin: 0; cursor: pointer; }
+.term-option input { position: absolute; opacity: 0; }
+.term-option span { display: inline-block; padding: 8px 14px; border: 1.5px solid var(--line); border-radius: 999px; font-weight: 600; font-size: .9rem; }
+.term-option input:checked + span { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 12%, transparent); color: var(--brand-strong); }
+[data-theme="dark"] .term-option input:checked + span { color: #cfe8c2; }
+.term-option input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
+.term-details { margin-top: 10px; }
+.counter-box form { margin-bottom: 4px; }
+/* Brand logo plate (full logo on white) */
+.brand-plate { display: inline-flex; align-items: center; background: #fff; border-radius: 10px; padding: 5px 12px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .15), 0 4px 14px rgba(0, 0, 0, .35); flex: 0 0 auto; }
+.brand-plate img { display: block; height: 52px; width: auto; }
+.footer-brand .brand-plate img { height: 54px; }
+.brand-mobile { display: none; }
+.brand .brand-text small { margin-top: 0; }
+@media (max-width: 760px) {
+  .brand .brand-plate { display: none; }
+  .brand .brand-mobile { display: inline-flex; }
+}
+@media (max-width: 1080px) { .brand .brand-text { display: none; } }
+@media (max-width: 760px) { .brand .brand-text { display: flex; } }
+.m-only { display: none; }
+@media (max-width: 760px) { .m-only { display: block; } .brand .brand-text small { margin-top: 4px; } }

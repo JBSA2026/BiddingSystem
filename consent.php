@@ -37,12 +37,12 @@ View::header('Review Terms');
     <form method="post" class="card"><?= Csrf::field() ?>
       <?php if ($needTerms): ?>
         <h2><?= e($terms['title']) ?> <small class="muted">v<?= e($terms['version']) ?></small></h2>
-        <div class="terms-box prose"><?= safe_html($terms['content']) ?></div>
+        <div class="terms-box prose"><!--noterms--><?= safe_html($terms['content']) ?><!--/noterms--></div>
         <label class="check"><input type="checkbox" name="accept_terms" value="1" required><span>I have read and accept the Terms and Conditions (version <?= e($terms['version']) ?>).</span></label>
       <?php endif; ?>
       <?php if ($needPrivacy): ?>
         <h2 class="mt-2"><?= e($privacy['title']) ?> <small class="muted">v<?= e($privacy['version']) ?></small></h2>
-        <div class="terms-box prose"><?= safe_html($privacy['content']) ?></div>
+        <div class="terms-box prose"><!--noterms--><?= safe_html($privacy['content']) ?><!--/noterms--></div>
         <label class="check"><input type="checkbox" name="accept_privacy" value="1" required><span>I have read and understood the Privacy Notice (version <?= e($privacy['version']) ?>).</span></label>
         <label class="check"><input type="checkbox" name="accept_processing" value="1" required><span>I consent to the processing of my personal information for the purposes stated in the Privacy Notice, in accordance with the Data Privacy Act of 2012.</span></label>
       <?php endif; ?>

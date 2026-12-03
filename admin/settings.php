@@ -22,6 +22,38 @@ $bools = [
 
 if (is_post()) {
     Csrf::verify();
+    if (input('action') === 'save_mode') {
+        $mode = input('site_mode') === 'asset_sale' ? 'asset_sale' : 'bidding';
+        $oldMode = Settings::get('site_mode', 'bidding');
+        if ($mode !== $oldMode) {
+            Settings::set('site_mode', $mode);
+            Terms::reset();
+            $names = ['bidding' => 'Cityland Online Property Bidding', 'asset_sale' => 'Cityland Acquired Assets for Sale'];
+            $site = (string) Settings::get('site_name', '');
+            if ($site === '' || $site === $names[$oldMode] || $site === $names[$oldMode] . ' (TEST)') {
+                Settings::set('site_name', $names[$mode] . (str_ends_with($site, ' (TEST)') ? ' (TEST)' : ''));
+            }
+            Audit::log('site_mode_changed', 'settings', null, ['site_mode' => $oldMode], ['site_mode' => $mode]);
+        }
+        $published = [];
+        if ($mode === 'asset_sale' && !empty($_POST['publish_legal'])) {
+            foreach (require APP_DIR . '/legal/asset_sale.php' as $type => [$title, $content]) {
+                $cur = Legal::current($type);
+                if ($cur && $cur['content'] === $content) {
+                    continue;
+                }
+                $ver = ((int) floor((float) ($cur['version'] ?? '0')) + 1) . '.0';
+                while (DB::val('SELECT 1 FROM legal_documents WHERE doc_type = ? AND version = ?', [$type, $ver])) {
+                    $ver = ((int) $ver + 1) . '.0';
+                }
+                Legal::publish($type, $ver, $title, $content, (int) $admin['id']);
+                $published[] = $title . ' v' . $ver;
+            }
+        }
+        flash('success', ($mode === 'asset_sale' ? 'The site now runs as an Acquired Asset Sale.' : 'The site now runs as Online Property Bidding.')
+            . ($published ? ' Published: ' . implode(', ', $published) . '. Buyers will be asked to accept them.' : ''));
+        redirect('admin/settings.php');
+    }
     if (in_array(input('action'), ['save_email', 'save_email_test'], true)) {
         $driver = in_array(input('mail_driver'), ['smtp', 'mail', 'log'], true) ? input('mail_driver') : 'smtp';
         $enc = in_array(input('mail_encryption'), ['ssl', 'tls', ''], true) ? input('mail_encryption') : 'ssl';
@@ -116,6 +148,19 @@ $s = Settings::all();
 $triggers = (int) DB::val("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME LIKE 'trg\\_%'");
 View::adminHeader('Settings');
 ?>
+<?php $assetMode = ($s['site_mode'] ?? 'bidding') === 'asset_sale'; ?>
+<form method="post" class="card" id="site-mode"><?= Csrf::field() ?><input type="hidden" name="action" value="save_mode">
+  <div class="card-header"><h2>Site mode</h2><span class="badge <?= $assetMode ? 'badge-gold' : 'badge-green' ?>"><!--noterms--><?= $assetMode ? 'Acquired Asset Sale' : 'Online Property Bidding' ?><!--/noterms--></span></div>
+  <p class="small muted"><!--noterms-->Choose how the website presents sales. The records, security and audit trail work the same in both modes.<!--/noterms--></p>
+  <div class="grid grid-2">
+    <label class="mode-option"><input type="radio" name="site_mode" value="bidding" <?= $assetMode ? '' : 'checked' ?>>
+      <span><!--noterms--><strong>Online Property Bidding</strong><small>Bids, bidders, bidding schedule with countdown, ranking and award.</small><!--/noterms--></span></label>
+    <label class="mode-option"><input type="radio" name="site_mode" value="asset_sale" <?= $assetMode ? 'checked' : '' ?>>
+      <span><!--noterms--><strong>Acquired Asset Sale</strong><small>Offers to purchase, buyers, selling price, offer period, payment terms, reservation fee, and sale methods: sealed offers, negotiated sale or first come, first served.</small><!--/noterms--></span></label>
+  </div>
+  <label class="check mt-2"><input type="checkbox" name="publish_legal" value="1" <?= $assetMode ? '' : 'checked' ?>><span><!--noterms-->When switching to Acquired Asset Sale, also publish the standard <strong>Terms and Conditions of Sale</strong>, <strong>Privacy Notice</strong> and <strong>Location Consent</strong> wording as new versions (you can edit them later under Legal Documents).<!--/noterms--></span></label>
+  <button class="btn btn-primary mt-2" type="submit">Save site mode</button>
+</form>
 <form method="post" class="card"><?= Csrf::field() ?>
   <h2>General &amp; contact</h2>
   <div class="form-row"><?php foreach ($text as $k => $label): ?><div class="form-group"><label class="form-label" for="<?= $k ?>"><?= e($label) ?></label><input class="form-control" id="<?= $k ?>" name="<?= $k ?>" value="<?= e($s[$k] ?? '') ?>"></div><?php endforeach; ?></div>

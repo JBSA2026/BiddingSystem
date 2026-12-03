@@ -132,6 +132,37 @@ if (is_post()) {
             'antisnipe_max_ext' => max(0, min(100, input_int('antisnipe_max_ext', 3))),
             'deposit_required' => $chk('deposit_required'), 'deposit_amount' => $dep, 'deposit_refundable' => $chk('deposit_refundable'),
         ];
+        if (asset_mode()) {
+            $method = array_key_exists(input('sale_method'), Terms::SALE_METHODS) ? input('sale_method') : 'sealed';
+            $pt = array_values(array_intersect(array_keys(Terms::PAYMENT_TERMS), array_map('strval', (array) ($_POST['payment_terms'] ?? []))));
+            $fee = input('reservation_fee') === '' ? null : parse_amount(input('reservation_fee'));
+            $dp = input('min_down_pct') === '' ? null : filter_var(input('min_down_pct'), FILTER_VALIDATE_FLOAT);
+            $months = input('max_installment_months') === '' ? null : filter_var(input('max_installment_months'), FILTER_VALIDATE_INT);
+            if (!$pt) {
+                $errors[] = 'Choose at least one payment term.';
+            }
+            if ($dp === false || ($dp !== null && ($dp < 0 || $dp > 100))) {
+                $errors[] = 'Minimum down payment must be between 0 and 100%.';
+            }
+            if ($months === false || ($months !== null && ($months < 1 || $months > 600))) {
+                $errors[] = 'Maximum installment months must be between 1 and 600 (or blank for no limit).';
+            }
+            if (input('reservation_fee') !== '' && $fee === null) {
+                $errors[] = 'Enter a valid reservation fee (or leave blank for none).';
+            }
+            $d += ['sale_method' => $method, 'payment_terms' => implode(',', $pt ?: ['cash']),
+                'min_down_pct' => $dp === null || $dp === false ? null : number_format((float) $dp, 2, '.', ''),
+                'max_installment_months' => $months === false ? null : $months, 'reservation_fee' => $fee,
+                'reservation_days' => max(1, min(90, input_int('reservation_days', 7)))];
+            if ($method !== 'sealed') {
+                $d['antisnipe_enabled'] = 0;
+                $d['show_highest'] = 0;
+                $d['show_ranking'] = 0;
+            }
+            if ($method === 'fcfs') {
+                $d['bid_mode'] = 'single';
+            }
+        }
         if ($d['deposit_required'] && (!$dep || (float) $dep <= 0)) {
             $errors[] = 'Enter the bid security deposit amount, or untick the deposit requirement.';
         }
@@ -250,7 +281,7 @@ View::adminHeader($p ? 'Edit property ' . $p['ref_no'] : 'Add property');
 ?>
 <?php if ($errors): ?><div class="alert alert-error"><ul><?php foreach ($errors as $er): ?><li><?= e($er) ?></li><?php endforeach; ?></ul></div><?php endif; ?>
 <?php if ($p): ?>
-  <div class="page-actions"><div><?= status_badge($p['status']) ?> <?= (int) $p['is_published'] ? '<span class="badge badge-green">Published</span>' : '<span class="badge badge-grey">Not published</span>' ?></div>
+  <div class="page-actions"><div><?= Bidding::propertyStatusBadge($p) ?> <?= (int) $p['is_published'] ? '<span class="badge badge-green">Published</span>' : '<span class="badge badge-grey">Not published</span>' ?></div>
     <div class="btn-row"><a class="btn btn-sm btn-outline" href="<?= e(url('admin/property_bids.php?id=' . $id)) ?>">Bids &amp; evaluation</a><a class="btn btn-sm btn-outline" href="<?= e(url('property.php?ref=' . rawurlencode($p['ref_no']))) ?>" target="_blank" rel="noopener">Preview</a><a class="btn btn-sm btn-outline" href="<?= e(url('qr.php?ref=' . rawurlencode($p['ref_no']))) ?>" target="_blank" rel="noopener">QR code</a></div></div>
   <?php if ($lockRules): ?><div class="alert alert-info">Bidding has started<?= $hasBids ? ' and bids exist' : '' ?>: pricing, bid rules, requirements and property terms are locked to protect fairness. <?= $lockSchedule && !$finished ? 'Schedule changes must be made through <a href="' . e(url('admin/property_bids.php?id=' . $id . '#schedule')) . '">Change schedule</a> (reason required, audited' . (Settings::bool('dual_auth_schedule', true) ? ', dual authorization' : '') . ').' : '' ?></div><?php endif; ?>
 <?php endif; ?>
@@ -277,12 +308,36 @@ View::adminHeader($p ? 'Edit property ' . $p['ref_no'] : 'Add property');
   <h2 class="mt-2">Pricing &amp; schedule</h2>
   <div class="form-row">
     <div class="form-group"><label class="form-label" for="starting_price">Starting / minimum bid price (₱) <span class="req">*</span></label><input class="form-control" id="starting_price" name="starting_price" value="<?= e($v('starting_price')) ?>" inputmode="decimal" <?= $dis($lockRules) ?> required></div>
-    <div class="form-group"><label class="form-label" for="min_increment">Minimum bid increment (₱)</label><input class="form-control" id="min_increment" name="min_increment" value="<?= e($v('min_increment', '0.00')) ?>" inputmode="decimal" <?= $dis($lockRules) ?>><span class="form-help">0 = not applicable.</span></div>
+    <div class="form-group" <?= asset_mode() ? 'hidden' : '' ?>><label class="form-label" for="min_increment">Minimum bid increment (₱)</label><input class="form-control" id="min_increment" name="min_increment" value="<?= e($v('min_increment', '0.00')) ?>" inputmode="decimal" <?= $dis($lockRules) ?>><span class="form-help">0 = not applicable.</span></div>
   </div>
   <div class="form-row">
     <div class="form-group"><label class="form-label" for="opening_at">Bid opening date/time (server time, <?= e(date('T')) ?>) <span class="req">*</span></label><input class="form-control" type="datetime-local" id="opening_at" name="opening_at" value="<?= e(is_post() ? input('opening_at') : $dtVal($p['opening_at'] ?? null)) ?>" <?= $dis($lockSchedule) ?> required></div>
     <div class="form-group"><label class="form-label" for="closing_at">Bid closing date/time <span class="req">*</span></label><input class="form-control" type="datetime-local" id="closing_at" name="closing_at" value="<?= e(is_post() ? input('closing_at') : $dtVal($p['closing_at'] ?? null)) ?>" <?= $dis($lockSchedule) ?> required></div>
   </div>
+
+  <?php if (asset_mode()): $ptSel = is_post() ? (array) ($_POST['payment_terms'] ?? []) : explode(',', (string) ($p['payment_terms'] ?? 'cash')); ?>
+  <h2 class="mt-2">Sale method &amp; payment terms</h2>
+  <fieldset class="fieldset" <?= $dis($lockRules) ?>><legend>How this property is sold</legend>
+    <div class="grid grid-3">
+      <?php foreach (Terms::SALE_METHODS as $k => $label): ?>
+        <label class="mode-option"><input type="radio" name="sale_method" value="<?= e($k) ?>" <?= $v('sale_method', 'sealed') === $k ? 'checked' : '' ?>><span><strong><?= e($label) ?></strong><small><?= e(Terms::SALE_METHOD_HELP[$k]) ?></small></span></label>
+      <?php endforeach; ?>
+    </div>
+  </fieldset>
+  <fieldset class="fieldset" <?= $dis($lockRules) ?>><legend>Payment terms buyers can choose</legend>
+    <div class="btn-row"><?php foreach (Terms::PAYMENT_TERMS as $k => $label): ?><label class="check"><input type="checkbox" name="payment_terms[]" value="<?= e($k) ?>" <?= in_array($k, $ptSel, true) ? 'checked' : '' ?>><span><?= e($label) ?></span></label><?php endforeach; ?></div>
+    <div class="form-row-3">
+      <div class="form-group"><label class="form-label" for="min_down_pct">Minimum down payment (%)</label><input class="form-control" id="min_down_pct" name="min_down_pct" value="<?= e($v('min_down_pct')) ?>" inputmode="decimal" placeholder="e.g. 20"><span class="form-help">For installment and bank financing.</span></div>
+      <div class="form-group"><label class="form-label" for="max_installment_months">Maximum installment months</label><input class="form-control" id="max_installment_months" name="max_installment_months" value="<?= e($v('max_installment_months')) ?>" inputmode="numeric" placeholder="e.g. 36"></div>
+    </div>
+  </fieldset>
+  <fieldset class="fieldset" <?= $dis($lockRules) ?>><legend>Reservation fee</legend>
+    <div class="form-row-3">
+      <div class="form-group"><label class="form-label" for="reservation_fee">Reservation fee (₱)</label><input class="form-control" id="reservation_fee" name="reservation_fee" value="<?= e($v('reservation_fee')) ?>" inputmode="decimal" placeholder="Blank = none"></div>
+      <div class="form-group"><label class="form-label" for="reservation_days">Pay within (days)</label><input class="form-control" type="number" min="1" max="90" id="reservation_days" name="reservation_days" value="<?= e($v('reservation_days', '7')) ?>"><span class="form-help">Counted from reservation (first come, first served) or acceptance.</span></div>
+    </div>
+  </fieldset>
+  <?php endif; ?>
 
   <h2 class="mt-2">Bid rules</h2>
   <fieldset class="fieldset" <?= $dis($lockRules) ?>><legend>Bidding format</legend>
@@ -293,6 +348,7 @@ View::adminHeader($p ? 'Edit property ' . $p['ref_no'] : 'Add property');
     <label class="check"><input type="checkbox" name="higher_only" value="1" <?= $flag('higher_only', 1) ? 'checked' : '' ?>><span>Higher bids only (revisions must exceed the bidder's previous bid by at least the increment)</span></label>
     <label class="check"><input type="checkbox" name="allow_withdrawal" value="1" <?= $flag('allow_withdrawal') ? 'checked' : '' ?>><span>Bid withdrawal allowed before closing</span></label>
   </fieldset>
+  <?php if (!asset_mode()): ?>
   <fieldset class="fieldset" <?= $dis($lockRules) ?>><legend>Visibility to bidders (identities are never shown)</legend>
     <label class="check"><input type="checkbox" name="show_ranking" value="1" <?= $flag('show_ranking') ? 'checked' : '' ?>><span>Bidders can see their own current ranking</span></label>
     <label class="check"><input type="checkbox" name="show_highest" value="1" <?= $flag('show_highest') ? 'checked' : '' ?>><span>Highest bid amount visible (open bidding; increment then applies over the current highest bid)</span></label>
@@ -306,6 +362,7 @@ View::adminHeader($p ? 'Edit property ' . $p['ref_no'] : 'Add property');
       <div class="form-group"><label class="form-label" for="asm">Maximum number of extensions</label><input class="form-control" type="number" min="0" max="100" id="asm" name="antisnipe_max_ext" value="<?= e($v('antisnipe_max_ext', '3')) ?>"></div>
     </div>
   </fieldset>
+  <?php endif; ?>
   <fieldset class="fieldset" <?= $dis($lockRules) ?>><legend>Bidder qualification requirements</legend>
     <label class="check"><input type="checkbox" name="require_approved_account" value="1" <?= $flag('require_approved_account', 1) ? 'checked' : '' ?>><span>Bidder account must be approved by Cityland</span></label>
     <label class="check"><input type="checkbox" name="require_prequalification" value="1" <?= $flag('require_prequalification') ? 'checked' : '' ?>><span>Bidders must request to join and be pre-qualified for this property</span></label>

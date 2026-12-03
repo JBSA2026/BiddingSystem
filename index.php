@@ -62,12 +62,21 @@ View::header('Properties Open for Bidding', ['active' => 'home']);
 ?>
 <section class="hero">
   <div class="container">
+    <?php if (asset_mode()): ?>
+    <div class="eyebrow">Cityland Acquired Assets for Sale</div>
+    <h1>Find your next property, <em>at the right price.</em></h1>
+    <p>Browse Cityland acquired assets for sale: condominium units, parking slots, houses and lots, and other properties. Register, get verified, and submit your Offer to Purchase online with the payment terms that suit you: spot cash, installment or bank financing.</p>
+    <ol class="process" aria-label="How to buy">
+      <li>View Property</li><li>Register</li><li>Verify Account</li><li>Review Terms</li><li>Submit Offer</li><li>Receive Acknowledgment</li><li>Track Your Offer</li><li>Acceptance &amp; Reservation</li>
+    </ol>
+    <?php else: ?>
     <div class="eyebrow">Cityland Online Property Bidding</div>
     <h1>Own a piece of the city, <em>one bid at a time.</em></h1>
     <p>Browse Cityland condominium units, parking slots, properties and other assets open for bidding. Register, get verified and submit your bid securely online, through a transparent and fully audited process.</p>
     <ol class="process" aria-label="Bidding process">
       <li>View Property</li><li>Register</li><li>Verify Account</li><li>Review Terms</li><li>Submit Bid</li><li>Receive Confirmation</li><li>Monitor Status</li><li>Evaluation / Award</li>
     </ol>
+    <?php endif; ?>
   </div>
 </section>
 
@@ -139,15 +148,17 @@ View::header('Properties Open for Bidding', ['active' => 'home']);
         <article class="property-card">
           <a class="thumb" href="<?= e($link) ?>">
             <img src="<?= e(View::coverImage((int) $p['id'])) ?>" alt="<?= e($p['name']) ?>" loading="lazy">
-            <?= status_badge($p['status']) ?>
+            <?= Bidding::propertyStatusBadge($p) ?>
           </a>
           <div class="body">
             <div class="ref"><?= e($p['ref_no']) ?> · <?= e($p['type_name']) ?></div>
             <h3><a href="<?= e($link) ?>"><?= e($p['name']) ?></a></h3>
             <div class="loc"><?= e($p['location']) ?><?= $p['floor_area'] ? ' · ' . e(rtrim(rtrim(number_format((float) $p['floor_area'], 2), '0'), '.')) . ' sqm' : '' ?></div>
-            <div class="price"><small>Minimum bid</small><?= e(money($p['starting_price'])) ?></div>
+            <div class="price"><small><?= asset_mode() ? 'Selling price' : 'Minimum bid' ?></small><?= e(money($p['starting_price'])) ?></div>
             <div class="meta">
-              <?php if ($p['status'] === 'open'): ?>
+              <?php if (asset_mode() && $p['status'] === 'open'): ?>
+                <span>Accepting offers until <?= e(fmt_dt($p['closing_at'], 'M j, Y')) ?></span><span class="nowrap"><?= e(Terms::SALE_METHODS[$p['sale_method']]) ?></span>
+              <?php elseif ($p['status'] === 'open'): ?>
                 <span>Closes <?= e(fmt_dt($p['closing_at'])) ?></span><span class="nowrap"><?= e(human_remaining(Bidding::secondsRemaining($p))) ?> left</span>
               <?php elseif ($p['status'] === 'upcoming'): ?>
                 <span>Opens <?= e(fmt_dt($p['opening_at'])) ?></span>

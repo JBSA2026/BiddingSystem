@@ -11,7 +11,7 @@ View::header('Terms and Conditions');
   <div class="card">
     <h1><?= e($show['title'] ?? 'Terms and Conditions') ?></h1>
     <p class="muted">Version <?= e($show['version'] ?? '') ?> · effective <?= e(fmt_dt($show['created_at'] ?? null, 'F j, Y')) ?><?= ($show && !(int) $show['is_current']) ? ' · <strong>superseded</strong>' : '' ?></p>
-    <div class="prose"><?= safe_html($show['content'] ?? '') ?></div>
+    <div class="prose"><!--noterms--><?= safe_html($show['content'] ?? '') ?><!--/noterms--></div>
     <p class="small muted mt-2">Each property may have additional property-specific terms, shown on its bidding page. The version you accept is recorded with every bid.</p>
   </div>
   <?php if (count($versions) > 1): ?>
