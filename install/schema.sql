@@ -520,13 +520,15 @@ INSERT IGNORE INTO property_types (name, sort_order) VALUES
 
 INSERT IGNORE INTO settings (skey, svalue) VALUES
  ('site_name', 'Cityland Online Property Bidding'),
- ('company_name', 'Cityland'),
- ('contact_email', 'bidding@example.com'),
- ('contact_phone', '(02) 8843 2704'),
- ('contact_address', 'Cityland Pasong Tamo Tower, Estacion St., Makati City, 1230 Metro Manila'),
+ ('company_name', 'Cityland Pasong Tamo, Inc.'),
+ ('contact_email', 'info@cpti6264.com.ph'),
+ ('contact_phone', '(02) 8843-2704'),
+ ('contact_lobby_phone', '(02) 8888-6412'),
+ ('contact_website', 'www.cpti6264.com.ph'),
+ ('contact_address', 'Penthouse, CPT Condominium Bldg., 6264 Calle Estacion, Pio Del Pilar, Makati City, Philippines'),
  ('dpo_name', 'Data Protection Officer'),
- ('dpo_email', 'dpo@example.com'),
- ('dpo_phone', '(02) 8843 2704'),
+ ('dpo_email', 'info@cpti6264.com.ph'),
+ ('dpo_phone', '(02) 8843-2704'),
  ('require_admin_approval', '1'),
  ('require_mobile_otp', '0'),
  ('require_docs_approved', '1'),
@@ -541,7 +543,7 @@ INSERT IGNORE INTO settings (skey, svalue) VALUES
  ('payment_gateway', 'none'),
  ('dup_ip_threshold', '3'),
  ('site_mode', 'bidding'),
- ('schema_version', '2');
+ ('schema_version', '3');
 
 INSERT IGNORE INTO requirement_types (id, name, description, scope, is_required, sort_order, created_at) VALUES
  (1, 'Government-issued ID', 'Clear copy of a valid government-issued ID (e.g., Passport, Driver''s License, UMID, PhilSys ID). Front and back if applicable.', 'registration', 1, 1, NOW()),

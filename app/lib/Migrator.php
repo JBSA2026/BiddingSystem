@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 final class Migrator
 {
-    public const LATEST = 2;
+    public const LATEST = 3;
 
     public static function run(): void
     {
@@ -56,6 +56,28 @@ final class Migrator
         self::addColumn('bids', 'down_payment_pct', 'DECIMAL(5,2) NULL AFTER `payment_term`');
         self::addColumn('bids', 'installment_months', 'INT UNSIGNED NULL AFTER `down_payment_pct`');
         DB::pdo()->exec(self::OFFER_DECISIONS_SQL);
+    }
+
+    /** v3: Cityland Pasong Tamo contact details (replaces only values that are still the old defaults). */
+    private static function v3(): void
+    {
+        $replace = [
+            'company_name' => [['Cityland'], 'Cityland Pasong Tamo, Inc.'],
+            'contact_address' => [['Cityland Pasong Tamo Tower, Estacion St., Makati City, 1230 Metro Manila', ''], 'Penthouse, CPT Condominium Bldg., 6264 Calle Estacion, Pio Del Pilar, Makati City, Philippines'],
+            'contact_phone' => [['(02) 8843 2704', ''], '(02) 8843-2704'],
+            'dpo_phone' => [['(02) 8843 2704', ''], '(02) 8843-2704'],
+            'contact_email' => [['bidding@example.com', ''], 'info@cpti6264.com.ph'],
+            'dpo_email' => [['dpo@example.com', ''], 'info@cpti6264.com.ph'],
+        ];
+        foreach ($replace as $key => [$old, $new]) {
+            $cur = DB::val('SELECT svalue FROM settings WHERE skey = ?', [$key]);
+            if ($cur === null || in_array((string) $cur, $old, true)) {
+                Settings::set($key, $new);
+            }
+        }
+        foreach (['contact_lobby_phone' => '(02) 8888-6412', 'contact_website' => 'www.cpti6264.com.ph'] as $key => $val) {
+            DB::run('INSERT IGNORE INTO settings (skey, svalue, updated_at) VALUES (?, ?, ?)', [$key, $val, now()]);
+        }
     }
 
     public const OFFER_DECISIONS_SQL = "CREATE TABLE IF NOT EXISTS offer_decisions (

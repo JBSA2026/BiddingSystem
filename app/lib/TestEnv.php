@@ -94,8 +94,8 @@ final class TestEnv
         $log = [];
         $now = now();
 
-        foreach (['company_name' => 'Cityland', 'site_name' => 'Cityland Online Property Bidding (TEST)', 'contact_email' => 'bidding@test.local',
-            'contact_address' => 'Cityland Pasong Tamo Tower, Estacion St., Makati City, 1230 Metro Manila', 'contact_phone' => '(02) 8843 2704', 'dpo_phone' => '(02) 8843 2704',
+        foreach (['company_name' => 'Cityland Pasong Tamo, Inc.', 'site_name' => 'Cityland Online Property Bidding (TEST)', 'contact_email' => 'bidding@test.local',
+            'contact_address' => 'Penthouse, CPT Condominium Bldg., 6264 Calle Estacion, Pio Del Pilar, Makati City, Philippines', 'contact_phone' => '(02) 8843-2704', 'contact_lobby_phone' => '(02) 8888-6412', 'contact_website' => 'www.cpti6264.com.ph', 'dpo_phone' => '(02) 8843-2704',
             'bid_security_enabled' => '1', 'require_admin_approval' => '1', 'require_docs_approved' => '1', 'dual_auth_award' => '1', 'dual_auth_schedule' => '1',
             'payment_instructions' => "TEST ONLY — do not send real money.\nBank: Sample Bank, Account name: Cityland Development Corp. (TEST), Account no. 0000-0000-00\nGCash/Maya: 0917 000 0000 (TEST)"] as $k => $v) {
             Settings::set($k, $v);
@@ -149,7 +149,7 @@ final class TestEnv
         $types = array_column(DB::all('SELECT id, name FROM property_types'), 'id', 'name');
         $mk = static function (array $d) use ($types, $admins, $now): int {
             $d += ['city' => 'Makati', 'min_increment' => 50000, 'status' => 'open', 'is_published' => 1, 'bid_mode' => 'multiple', 'higher_only' => 1,
-                'contact_info' => "Cityland Bidding Team (TEST)\nCityland Pasong Tamo Tower, Estacion St., Makati City, 1230 Metro Manila\n(02) 8843 2704 · bidding@test.local",
+                'contact_info' => "Cityland Bidding Team (TEST)\nPenthouse, CPT Condominium Bldg., 6264 Calle Estacion, Pio Del Pilar, Makati City, Philippines\nAdmin (02) 8843-2704 · Lobby (02) 8888-6412 · bidding@test.local",
                 'terms' => '<p>TEST TERMS. The property is sold on an "as-is, where-is" basis. The winning bidder shall pay 10% of the bid price within five (5) banking days from receipt of the notice of award, and the balance per the approved payment schedule.</p>',
                 'created_by' => $admins['bidding_admin'], 'created_at' => $now];
             $d['property_type_id'] = $types[$d['type']];

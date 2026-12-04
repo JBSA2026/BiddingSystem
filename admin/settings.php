@@ -4,7 +4,8 @@ require __DIR__ . '/_init.php';
 
 $admin = Auth::requireAdmin('settings.manage');
 $text = [
-    'site_name' => 'Website name', 'company_name' => 'Company name', 'contact_email' => 'Public contact email', 'contact_phone' => 'Public contact phone',
+    'site_name' => 'Website name', 'company_name' => 'Company name', 'contact_email' => 'Public contact email', 'contact_phone' => 'Public contact phone (admin office)',
+    'contact_lobby_phone' => 'Lobby phone (optional)', 'contact_website' => 'Website (optional)',
     'contact_address' => 'Office address', 'dpo_name' => 'Data Protection Officer name', 'dpo_email' => 'DPO email', 'dpo_phone' => 'DPO phone',
     'admin_notification_emails' => 'Admin notification emails (comma-separated; blank = all relevant admins)',
     'closing_reminder_hours' => 'Send closing reminder N hours before close', 'data_retention_years' => 'Data retention (years)',

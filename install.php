@@ -141,7 +141,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $requiredOk) {
                 $triggerNote = 'Could not install database triggers (' . $e->getMessage() . '). The application still enforces immutability and hash-chains records; ask your host to allow triggers and import install/triggers.sql later.';
             }
             $upd = $pdo->prepare('UPDATE settings SET svalue = ? WHERE skey = ?');
-            foreach (['company_name' => $in('company_name') ?: 'Cityland', 'contact_email' => $in('contact_email') ?: $in('admin_email'), 'site_name' => ($in('company_name') ?: 'Cityland') . ' Online Property Bidding'] as $k => $val) {
+            foreach (['company_name' => $in('company_name') ?: 'Cityland Pasong Tamo, Inc.', 'contact_email' => $in('contact_email') ?: 'info@cpti6264.com.ph', 'site_name' => 'Cityland Online Property Bidding'] as $k => $val) {
                 $upd->execute([$val, $k]);
             }
             $algo = defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_DEFAULT;
@@ -155,7 +155,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $requiredOk) {
                 // Test installs keep emails in the Test mailbox (the sample accounts use non-deliverable @test.local addresses).
                 'mail' => ['driver' => $testMode ? 'log' : ($in('mail_driver') ?: 'smtp'), 'host' => $in('mail_host'), 'port' => (int) ($in('mail_port') ?: 465), 'encryption' => $in('mail_encryption'),
                     'username' => $in('mail_username'), 'password' => (string) ($_POST['mail_password'] ?? ''), 'from_email' => $in('mail_from') ?: $in('mail_username'),
-                    'from_name' => ($in('company_name') ?: 'Cityland') . ' Property Bidding', 'timeout' => 15],
+                    'from_name' => 'Cityland Property Bidding', 'timeout' => 15],
                 'sms' => ['provider' => 'none', 'api_key' => '', 'sender_name' => 'CITYLAND', 'http_url' => '', 'http_method' => 'POST'],
                 'captcha' => ['provider' => 'builtin', 'site_key' => '', 'secret_key' => ''],
                 'security' => ['max_login_attempts' => 5, 'max_ip_attempts' => 20, 'lockout_minutes' => 15, 'session_idle_minutes' => 30,
@@ -224,7 +224,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $requiredOk) {
     <label class="check"><input type="radio" name="install_type" value="testing" <?= ($_POST['install_type'] ?? '') === 'testing' ? 'checked' : '' ?>><span><strong>Test / staging site</strong> — turns on test mode (TEST banner, test mailbox, Test tools) and loads sample accounts and properties in every bidding status. Emails stay in the test mailbox. Use a separate subdomain and database, never the live one.</span></label>
     <h2 class="mt-2">Site</h2>
     <div class="form-row"><div class="form-group"><label class="form-label" for="app_url">Site URL (no trailing slash)</label><input class="form-control" id="app_url" name="app_url" value="<?= $v('app_url', $guessUrl) ?>" required></div>
-      <div class="form-group"><label class="form-label" for="company_name">Company name</label><input class="form-control" id="company_name" name="company_name" value="<?= $v('company_name', 'Cityland') ?>"></div></div>
+      <div class="form-group"><label class="form-label" for="company_name">Company name</label><input class="form-control" id="company_name" name="company_name" value="<?= $v('company_name', 'Cityland Pasong Tamo, Inc.') ?>"></div></div>
     <div class="form-group"><label class="form-label" for="contact_email">Public contact email</label><input class="form-control" type="email" id="contact_email" name="contact_email" value="<?= $v('contact_email') ?>"></div>
     <h2>3. Database (cPanel → MySQL® Databases)</h2>
     <div class="form-row"><div class="form-group"><label class="form-label" for="db_host">Host</label><input class="form-control" id="db_host" name="db_host" value="<?= $v('db_host', 'localhost') ?>" required></div>

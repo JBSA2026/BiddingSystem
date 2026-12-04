@@ -558,3 +558,6 @@ body.admin { background: var(--bg); }
 @media (max-width: 760px) { .brand .brand-text { display: flex; } }
 .m-only { display: none; }
 @media (max-width: 760px) { .m-only { display: block; } .brand .brand-text small { margin-top: 4px; } }
+/* Long company names (e.g. "Cityland Pasong Tamo, Inc.") */
+.admin-brand strong { font-size: .86rem; letter-spacing: .06em; line-height: 1.2; }
+@media (max-width: 760px) { .brand .m-only { font-size: .95rem; letter-spacing: .06em; } }

@@ -8,8 +8,10 @@
     <div>
       <h4>Visit or call us</h4>
       <p><?= e(setting('contact_address', '')) ?><br>
-      <?php if (setting('contact_phone')): ?><a href="tel:<?= e(preg_replace('/[^0-9+]/', '', (string) setting('contact_phone'))) ?>"><?= e(setting('contact_phone')) ?></a><br><?php endif; ?>
-      <?php if (setting('contact_email')): ?><a href="mailto:<?= e(setting('contact_email')) ?>"><?= e(setting('contact_email')) ?></a><?php endif; ?></p>
+      <?php $lobby = (string) setting('contact_lobby_phone', ''); $web = (string) setting('contact_website', ''); ?>
+      <?php if (setting('contact_phone')): ?><?= $lobby !== '' ? 'Admin: ' : '' ?><a href="tel:<?= e(preg_replace('/[^0-9+]/', '', (string) setting('contact_phone'))) ?>"><?= e(setting('contact_phone')) ?></a><?php if ($lobby !== ''): ?><br>Lobby: <a href="tel:<?= e(preg_replace('/[^0-9+]/', '', $lobby)) ?>"><?= e($lobby) ?></a><?php endif; ?><br><?php endif; ?>
+      <?php if (setting('contact_email')): ?><a href="mailto:<?= e(setting('contact_email')) ?>"><?= e(setting('contact_email')) ?></a><br><?php endif; ?>
+      <?php if ($web !== ''): ?><a href="<?= e(preg_match('#^https?://#i', $web) ? $web : 'https://' . $web) ?>" target="_blank" rel="noopener"><?= e(preg_replace('#^https?://#i', '', $web)) ?></a><?php endif; ?></p>
     </div>
     <div>
       <h4>Legal &amp; privacy</h4>
@@ -20,7 +22,7 @@
     </div>
   </div>
   <div class="container footer-bottom">
-    <span>&copy; <?= date('Y') ?> <?= e(setting('company_name', 'Cityland')) ?>. All rights reserved.</span>
+    <span>&copy; <?= date('Y') ?> <?= e(rtrim((string) setting('company_name', 'Cityland'), '.')) ?>. All rights reserved.</span>
     <span>All times are Philippine Standard Time (server time).</span>
   </div>
 </footer>

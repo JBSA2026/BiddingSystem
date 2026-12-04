@@ -16,6 +16,7 @@ $ADM->req('admin/settings.php');
 $ADM->req('admin/settings.php', ['_csrf' => $ADM->csrf(), 'action' => 'save_mode', 'site_mode' => 'asset_sale', 'publish_legal' => '1']);
 $terms = db()->query("SELECT title, version FROM legal_documents WHERE doc_type='terms' AND is_current=1")->fetch();
 check('[Asset] Mode switched + asset-sale terms published', str_contains($ADM->last, 'Acquired Asset Sale') && $terms['title'] === 'Terms and Conditions of Sale' && $terms['version'] === '2.0', flashText($ADM->last));
+check('[Asset] Footer shows Cityland Pasong Tamo contact details', str_contains($html = (new Client('contact'))->req(''), '6264 Calle Estacion') && str_contains($html, 'Lobby: <a href="tel:0288886412">(02) 8888-6412</a>') && str_contains($html, 'www.cpti6264.com.ph'));
 check('[Asset] Site name updated', db()->query("SELECT svalue FROM settings WHERE skey='site_name'")->fetchColumn() === 'Cityland Acquired Assets for Sale');
 
 $pub = new Client('asset_pub');
@@ -175,6 +176,13 @@ if ($oldSchema !== '') {
     $cols = $pdoRoot->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='$mig' AND ((TABLE_NAME='properties' AND COLUMN_NAME IN ('sale_method','payment_terms','reservation_fee','reserved_user_id')) OR (TABLE_NAME='bids' AND COLUMN_NAME IN ('payment_term','down_payment_pct','installment_months')))")->fetchColumn();
     $ver = $pdoRoot->query("SELECT svalue FROM `$mig`.settings WHERE skey='schema_version'")->fetchColumn();
     $od = $pdoRoot->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$mig' AND TABLE_NAME='offer_decisions'")->fetchColumn();
-    check('[Asset] Existing installation is updated automatically (v1 → v2)', (int) $cols === 7 && $ver === '2' && (int) $od === 1, "cols=$cols ver=$ver od=$od");
+    $addr = $pdoRoot->query("SELECT svalue FROM `$mig`.settings WHERE skey='contact_address'")->fetchColumn();
+    $lobby = $pdoRoot->query("SELECT svalue FROM `$mig`.settings WHERE skey='contact_lobby_phone'")->fetchColumn();
+    check('[Asset] Existing installation is updated automatically (v1 → v3)', (int) $cols === 7 && $ver === '3' && (int) $od === 1, "cols=$cols ver=$ver od=$od");
+    check('[Asset] Old default contact details replaced with Cityland Pasong Tamo details', str_starts_with((string) $addr, 'Penthouse, CPT Condominium Bldg.') && $lobby === '(02) 8888-6412', "$addr / $lobby");
+    $pdoRoot->exec("UPDATE `$mig`.settings SET svalue='2' WHERE skey='schema_version'");
+    $pdoRoot->exec("UPDATE `$mig`.settings SET svalue='Custom Address 1' WHERE skey='contact_address'");
+    shell_exec('CL_CONFIG=' . escapeshellarg($tmpCfg) . ' php -r ' . escapeshellarg('require "' . ROOT . '/app/bootstrap.php";') . ' 2>&1');
+    check('[Asset] Contact details an admin changed are kept', $pdoRoot->query("SELECT svalue FROM `$mig`.settings WHERE skey='contact_address'")->fetchColumn() === 'Custom Address 1');
     $pdoRoot->exec("DROP DATABASE `$mig`");
 }
